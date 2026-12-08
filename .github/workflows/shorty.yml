@@ -35,6 +35,12 @@ jobs:
       - name: Miejsce na dysku
         run: sudo mkdir -p /mnt/shorty && sudo chown "$USER" /mnt/shorty && df -h / /mnt
 
+      - name: Transkrypcja (pamięć podręczna)
+        uses: actions/cache/restore@v4
+        with:
+          path: /mnt/shorty/transkrypcja.json
+          key: transkrypcja-${{ inputs.file_id }}
+
       - name: Programy systemowe
         run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg && (sudo apt-get install -y -q fonts-montserrat || true)
 
@@ -54,6 +60,14 @@ jobs:
 
       - name: Generowanie Shortów
         run: python shorty.py
+
+      - name: Zapisz transkrypcję w pamięci podręcznej
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: /mnt/shorty/transkrypcja.json
+          key: transkrypcja-${{ inputs.file_id }}
 
       - name: Zgłoś przerwanie do arkusza
         if: failure() || cancelled()
