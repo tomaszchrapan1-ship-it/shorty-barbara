@@ -159,11 +159,26 @@ Do każdego fragmentu napisz (język: {jezyk}):
 - "hashtagi": 3–5 hashtagów oddzielonych spacjami;
 - "uzasadnienie": jedno zdanie, dlaczego ten fragment się sprawdzi.
 
-Odpowiedz WYŁĄCZNIE poprawnym JSON-em w formacie:
-{{"shorty":[{{"start":123.4,"end":171.0,"tytul":"…","opis":"…","hashtagi":"#… #…","uzasadnienie":"…"}}]}}
+Wynik zapisz narzędziem zapisz_shorty.
 
 TRANSKRYPCJA (czasy w sekundach):
 {transkrypcja}"""
+
+
+NARZEDZIE = {
+    "name": "zapisz_shorty",
+    "description": "Zapisuje wybrane fragmenty na Shorty.",
+    "input_schema": {
+        "type": "object",
+        "properties": {"shorty": {"type": "array", "items": {
+            "type": "object",
+            "properties": {
+                "start": {"type": "number", "description": "początek w sekundach"},
+                "end": {"type": "number", "description": "koniec w sekundach"},
+                "tytul": {"type": "string"}, "opis": {"type": "string"},
+                "hashtagi": {"type": "string"}, "uzasadnienie": {"type": "string"}},
+            "required": ["start", "end", "tytul", "opis", "hashtagi", "uzasadnienie"]}}},
+        "required": ["shorty"]}}
 
 
 def wybierz_fragmenty(segmenty, ust):
@@ -181,6 +196,7 @@ def wybierz_fragmenty(segmenty, ust):
         r = requests.post("https://api.anthropic.com/v1/messages", timeout=600, headers={
             "x-api-key": os.environ["CLAUDE_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"},
             data=json.dumps({"model": MODEL_CLAUDE, "max_tokens": 8000,
+                             "tools": [NARZEDZIE], "tool_choice": {"type": "tool", "name": "zapisz_shorty"},
                              "messages": [{"role": "user", "content": prompt}]}))
         if r.status_code in (429, 500, 502, 503, 529):
             time.sleep(30 * (proba + 1))
@@ -188,11 +204,8 @@ def wybierz_fragmenty(segmenty, ust):
         if r.status_code != 200:
             raise RuntimeError(f"Claude {r.status_code}: {r.text[:300]}")
         odp = r.json()
-        tekst_odp = "".join(b.get("text", "") for b in odp.get("content", []) if b.get("type") == "text")
-        m = re.search(r"\{.*\}", tekst_odp, re.S)
-        if not m:
-            raise RuntimeError(f"Claude nie zwrócił JSON-a (stop: {odp.get('stop_reason')})")
-        propozycje = json.loads(m.group(0)).get("shorty") or []
+        wejscie = next((b.get("input") or {} for b in odp.get("content", []) if b.get("type") == "tool_use"), {})
+        propozycje = wejscie.get("shorty") or []
         print(f"[info] propozycji AI: {len(propozycje)} (stop: {odp.get('stop_reason')})", flush=True)
         if propozycje:
             return propozycje
@@ -404,12 +417,19 @@ def main():
     print(f"[info] pobrano {mb:.0f} MB", flush=True)
     dlugosc = float(ffprobe(src)["format"]["duration"])
 
-    etap("Wyciąganie dźwięku")
-    audio = os.path.join(WORK, "audio.wav")
-    wyciagnij_audio(src, audio)
-
-    etap("Transkrypcja 0%")
-    segmenty = transkrybuj(audio, ust.get("jezyk", "pl"), dlugosc)
+    plik_tr = os.path.join(WORK, "transkrypcja.json")
+    if os.path.exists(plik_tr):
+        etap("Transkrypcja z pamięci podręcznej")
+        with open(plik_tr, encoding="utf-8") as f:
+            segmenty = json.load(f)
+    else:
+        etap("Wyciąganie dźwięku")
+        audio = os.path.join(WORK, "audio.wav")
+        wyciagnij_audio(src, audio)
+        etap("Transkrypcja 0%")
+        segmenty = transkrybuj(audio, ust.get("jezyk", "pl"), dlugosc)
+        with open(plik_tr, "w", encoding="utf-8") as f:
+            json.dump(segmenty, f, ensure_ascii=False)
     slowa = [w for s in segmenty for w in s["slowa"]]
     if len(slowa) < 50:
         raise RuntimeError("W nagraniu prawie nie ma mowy – nie ma z czego zrobić Shortów.")
