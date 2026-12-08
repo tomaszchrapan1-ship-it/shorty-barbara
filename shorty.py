@@ -159,7 +159,7 @@ Do każdego fragmentu napisz (język: {jezyk}):
 - "hashtagi": 3–5 hashtagów oddzielonych spacjami;
 - "uzasadnienie": jedno zdanie, dlaczego ten fragment się sprawdzi.
 
-Wynik zapisz narzędziem zapisz_shorty.
+Wynik zapisz WYŁĄCZNIE wywołując narzędzie zapisz_shorty (bez odpowiedzi tekstowej).
 
 TRANSKRYPCJA (czasy w sekundach):
 {transkrypcja}"""
@@ -196,7 +196,7 @@ def wybierz_fragmenty(segmenty, ust):
         r = requests.post("https://api.anthropic.com/v1/messages", timeout=600, headers={
             "x-api-key": os.environ["CLAUDE_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"},
             data=json.dumps({"model": MODEL_CLAUDE, "max_tokens": 8000,
-                             "tools": [NARZEDZIE], "tool_choice": {"type": "tool", "name": "zapisz_shorty"},
+                             "tools": [NARZEDZIE], "tool_choice": {"type": "auto"},
                              "messages": [{"role": "user", "content": prompt}]}))
         if r.status_code in (429, 500, 502, 503, 529):
             time.sleep(30 * (proba + 1))
@@ -204,7 +204,14 @@ def wybierz_fragmenty(segmenty, ust):
         if r.status_code != 200:
             raise RuntimeError(f"Claude {r.status_code}: {r.text[:300]}")
         odp = r.json()
-        wejscie = next((b.get("input") or {} for b in odp.get("content", []) if b.get("type") == "tool_use"), {})
+        wejscie = next((b.get("input") or {} for b in odp.get("content", []) if b.get("type") == "tool_use"), None)
+        if wejscie is None:  # model odpowiedział tekstem zamiast narzędziem – spróbuj odczytać JSON z tekstu
+            tekst_odp = "".join(b.get("text", "") for b in odp.get("content", []) if b.get("type") == "text")
+            m = re.search(r"\{.*\}", tekst_odp, re.S)
+            try:
+                wejscie = json.loads(m.group(0)) if m else {}
+            except ValueError:
+                wejscie = {}
         propozycje = wejscie.get("shorty") or []
         print(f"[info] propozycji AI: {len(propozycje)} (stop: {odp.get('stop_reason')})", flush=True)
         if propozycje:
