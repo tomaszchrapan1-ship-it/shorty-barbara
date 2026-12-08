@@ -1,0 +1,60 @@
+name: Shorty
+
+on:
+  workflow_dispatch:
+    inputs:
+      file_id:
+        description: ID filmu na Dysku
+        required: true
+        type: string
+      job_id:
+        description: ID zadania z arkusza
+        required: true
+        type: string
+
+run-name: Shorty ${{ inputs.job_id }}
+
+concurrency:
+  group: shorty
+  cancel-in-progress: false
+
+jobs:
+  shorty:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      FILE_ID: ${{ inputs.file_id }}
+      JOB_ID: ${{ inputs.job_id }}
+      WEBAPP_URL: ${{ secrets.WEBAPP_URL }}
+      SHORTY_SECRET: ${{ secrets.SHORTY_SECRET }}
+      CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}
+      WORKDIR: /mnt/shorty
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Miejsce na dysku
+        run: sudo mkdir -p /mnt/shorty && sudo chown "$USER" /mnt/shorty && df -h / /mnt
+
+      - name: Programy systemowe
+        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg && (sudo apt-get install -y -q fonts-montserrat || true)
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Biblioteki Pythona
+        run: pip install -r requirements.txt
+
+      - name: Model Whisper (pamięć podręczna)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-large-v3-turbo
+
+      - name: Generowanie Shortów
+        run: python shorty.py
+
+      - name: Zgłoś przerwanie do arkusza
+        if: failure() || cancelled()
+        run: test -f /mnt/shorty/zgloszono || python shorty.py --blad "Zadanie na GitHubie przerwane lub przekroczyło limit czasu."
