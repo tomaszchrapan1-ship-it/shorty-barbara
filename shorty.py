@@ -167,8 +167,16 @@ TRANSKRYPCJA (czasy w sekundach):
 
 
 def wybierz_fragmenty(segmenty, ust):
+    dl_nagrania = segmenty[-1]["e"] if segmenty else 0
+    ust = dict(ust)
+    # krótkie nagranie: mniej Shortów (każdy Short to ok. 1,5 × minimalna długość nagrania)
+    mozliwe = max(1, int(dl_nagrania // (float(ust["dl_min"]) * 1.5)))
+    ust["ile_max"] = max(1, min(int(ust["ile_max"]), mozliwe))
+    ust["ile_min"] = max(1, min(int(ust["ile_min"]), ust["ile_max"]))
+    print(f"[info] nagranie {dl_nagrania:.0f} s, segmentów {len(segmenty)}, Shortów {ust['ile_min']}–{ust['ile_max']}", flush=True)
     tekst = "\n".join(f"[{s['s']:.1f}–{s['e']:.1f}] {s['t']}" for s in segmenty)
-    prompt = PROMPT.format(transkrypcja=tekst, **ust)
+    prompt = PROMPT.format(transkrypcja=tekst, **ust) + (
+        "\n\nZawsze zwróć co najmniej jeden fragment. Jeśli trudno o idealny fragment, wybierz najlepszy możliwy.")
     for proba in range(3):
         r = requests.post("https://api.anthropic.com/v1/messages", timeout=600, headers={
             "x-api-key": os.environ["CLAUDE_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"},
@@ -179,12 +187,16 @@ def wybierz_fragmenty(segmenty, ust):
             continue
         if r.status_code != 200:
             raise RuntimeError(f"Claude {r.status_code}: {r.text[:300]}")
-        tekst_odp = "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
+        odp = r.json()
+        tekst_odp = "".join(b.get("text", "") for b in odp.get("content", []) if b.get("type") == "text")
         m = re.search(r"\{.*\}", tekst_odp, re.S)
         if not m:
-            raise RuntimeError("Claude nie zwrócił JSON-a")
-        return json.loads(m.group(0))["shorty"]
-    raise RuntimeError("Claude niedostępny – spróbuj później")
+            raise RuntimeError(f"Claude nie zwrócił JSON-a (stop: {odp.get('stop_reason')})")
+        propozycje = json.loads(m.group(0)).get("shorty") or []
+        print(f"[info] propozycji AI: {len(propozycje)} (stop: {odp.get('stop_reason')})", flush=True)
+        if propozycje:
+            return propozycje
+    raise RuntimeError("Claude nie zaproponował żadnego fragmentu")
 
 
 def dopasuj_do_slow(frag, slowa, dl_min, dl_max, dlugosc):
