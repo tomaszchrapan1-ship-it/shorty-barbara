@@ -120,9 +120,14 @@ def wyciagnij_audio(src, cel):
 # ───────────────────────── Transkrypcja ─────────────────────────
 
 def transkrybuj(audio, jezyk, dlugosc):
+    import wave
+    import numpy as np
     from faster_whisper import WhisperModel
+    # WAV 16 kHz mono wczytany samodzielnie (omija dekoder PyAV, niezgodny z nowszymi wersjami)
+    with wave.open(audio, "rb") as w:
+        probki = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
     model = WhisperModel(MODEL_WHISPER, device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 4)
-    segmenty, _ = model.transcribe(audio, language=jezyk or None, word_timestamps=True, vad_filter=True,
+    segmenty, _ = model.transcribe(probki, language=jezyk or None, word_timestamps=True, vad_filter=True,
                                    beam_size=5, condition_on_previous_text=False)
     wynik, ostatni_proc = [], -1
     for s in segmenty:
