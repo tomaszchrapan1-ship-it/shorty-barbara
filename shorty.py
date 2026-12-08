@@ -188,23 +188,29 @@ def wybierz_fragmenty(segmenty, ust):
 
 
 def dopasuj_do_slow(frag, slowa, dl_min, dl_max, dlugosc):
-    """Przycina fragment do granic słów; pilnuje długości. Zwraca (start, koniec, słowa) albo None."""
+    """Dopasowuje fragment do granic słów i zdań: za krótki wydłuża, za długi przycina. Zwraca (start, koniec, słowa) albo None."""
     s, e = float(frag["start"]), float(frag["end"])
-    w_in = [w for w in slowa if w["s"] >= s - 0.6 and w["e"] <= e + 0.6]
-    if not w_in:
+    idx = [i for i, w in enumerate(slowa) if w["s"] >= s - 0.6 and w["e"] <= e + 0.6]
+    if not idx:
+        print(f"[fragment] {s:.0f}-{e:.0f} s: brak słów w tym zakresie", flush=True)
         return None
+    a, b = idx[0], idx[-1]
     limit = min(dl_max, 90)
-    if w_in[-1]["e"] - w_in[0]["s"] > limit + 2:
-        start = w_in[0]["s"]
-        ok = [i for i, w in enumerate(w_in) if w["e"] - start <= limit and re.search(r"[.!?…]$", w["w"])]
-        if not ok:
-            ok = [i for i, w in enumerate(w_in) if w["e"] - start <= limit]
-        w_in = w_in[: ok[-1] + 1]
-    start = max(0.0, w_in[0]["s"] - 0.15)
-    koniec = min(dlugosc, w_in[-1]["e"] + 0.35)
-    if koniec - start < max(10, dl_min - 8):
+    koniec_zdania = lambda i: re.search(r"[.!?…]$", slowa[i]["w"])
+    while slowa[b]["e"] - slowa[a]["s"] < dl_min and b + 1 < len(slowa) and slowa[b + 1]["e"] - slowa[a]["s"] <= limit:
+        b += 1
+    while not koniec_zdania(b) and b + 1 < len(slowa) and slowa[b + 1]["e"] - slowa[a]["s"] <= limit:
+        b += 1
+    if slowa[b]["e"] - slowa[a]["s"] > limit:
+        ok = [i for i in range(a, b + 1) if slowa[i]["e"] - slowa[a]["s"] <= limit and koniec_zdania(i)] or \
+             [i for i in range(a, b + 1) if slowa[i]["e"] - slowa[a]["s"] <= limit]
+        b = ok[-1]
+    start = max(0.0, slowa[a]["s"] - 0.15)
+    koniec = min(dlugosc, slowa[b]["e"] + 0.35)
+    print(f"[fragment] AI {s:.0f}-{e:.0f} s ({e - s:.0f} s) -> {start:.0f}-{koniec:.0f} s ({koniec - start:.0f} s)", flush=True)
+    if koniec - start < max(12, dl_min * 0.6):
         return None
-    return start, koniec, w_in
+    return start, koniec, slowa[a:b + 1]
 
 
 # ───────────────────────── Napisy (ASS) ─────────────────────────
