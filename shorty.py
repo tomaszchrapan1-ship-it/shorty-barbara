@@ -942,17 +942,28 @@ def _norm(s):
 
 
 def czas_kotwicy(kotwica, slowa):
-    """Bezwzględny czas pierwszego słowa cytatu z transkrypcji (dopasowanie po 1–3 pierwszych słowach)."""
+    """Bezwzględny czas pierwszego słowa cytatu z transkrypcji. Porównuje sklejone litery (odporne na
+    podział słów przez transkrypcję, np. „Coca -Coli”), potem pierwsze słowa."""
     k = [_norm(x) for x in (kotwica or "").split() if _norm(x)]
     if not k:
         return None
     n = [_norm(w["w"]) for w in slowa]
-    for dl in (min(3, len(k)), 2, 1):
-        if dl > len(k):
+    cel = "".join(k)[:16]
+    for prog in (len(cel), min(len(cel), 8)):
+        if prog < 4:
             continue
-        for i in range(len(n) - dl + 1):
-            if n[i:i + dl] == k[:dl] and (dl > 1 or len(k[0]) > 4):
+        for i in range(len(n)):
+            if not n[i]:
+                continue
+            s, j = "", i
+            while len(s) < prog and j < len(n):
+                s += n[j]
+                j += 1
+            if s[:prog] == cel[:prog]:
                 return slowa[i]["s"]
+    for i, w in enumerate(n):  # ostatnia szansa: pierwsze dłuższe słowo cytatu
+        if len(k[0]) > 4 and w.startswith(k[0][:5]):
+            return slowa[i]["s"]
     return None
 
 
@@ -1024,6 +1035,7 @@ def zaplanuj_zblizenia(f, D):
         k = (z.get("kotwica") if isinstance(z, dict) else str(z)) or ""
         t = czas_kotwicy(k, slowa)
         if t is None:
+            print(f"[zbliżenie] pominięte (nie znaleziono cytatu): {k}", flush=True)
             continue
         od = t - f["start"] - 0.1
         do = min(max(koniec_zdania(od) + 0.4, od + 2.5), od + 5.0)
@@ -1031,10 +1043,26 @@ def zaplanuj_zblizenia(f, D):
         if puenta:
             do = min(do, puenta[0] - 0.8)
         if od < HOOK_S or do - od < 1.5 or any(od < b + 0.6 and do > a - 0.6 for a, b, _ in out):
+            print(f"[zbliżenie] pominięte (koliduje z grafiką lub innym zbliżeniem): {k}", flush=True)
             continue
         out.append((od, do, 1.38 if len(out) % 2 == 0 else 1.28))
     if puenta:
         out.append(puenta)
+    # uzupełnienie: w dłuższych przerwach bez grafiki i zbliżenia – zbliżenie od początku zdania
+    zajete_wsz = sorted([(0.0, HOOK_S)] + [(a, b) for a, b in zajete] + [(a, b) for a, b, _ in out])
+    for s, e, w in rel:
+        idx = rel.index((s, e, w))
+        if idx == 0 or not re.search(r"[.!?…]$", rel[idx - 1][2]):
+            continue  # tylko początki zdań
+        od = s - 0.1
+        if any(a - 2.5 < od < b + 2.5 for a, b in zajete_wsz):
+            continue
+        nast = min([a for a, b in zajete_wsz if a > od] + [D])
+        do = min(koniec_zdania(od) + 0.4, od + 4.5, nast - 0.6)
+        if do - od < 2.0:
+            continue
+        out.append((od, do, 1.38 if len(out) % 2 == 0 else 1.28))
+        zajete_wsz = sorted(zajete_wsz + [(od, do)])
     out.sort()
     for od, do, poz in out:
         print(f"[zbliżenie] {od:.1f}–{min(do, D):.1f} s ×{poz}", flush=True)
