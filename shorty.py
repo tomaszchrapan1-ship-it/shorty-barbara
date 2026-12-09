@@ -1,7 +1,7 @@
 """
 Shorty Barbara – przetwarzanie na GitHub Actions.
 Długi film z Dysku → transkrypcja (faster-whisper) → wybór fragmentów (Claude) →
-montaż 9:16 z kadrem za twarzą i napisami słowo po słowie → Shorty na Dysk → wynik do arkusza.
+montaż 9:16 z kadrem za twarzą w stylu marki (haczyk, napisy frazami, grafiki, okładka) → Shorty na Dysk → wynik do arkusza.
 
 Zmienne środowiskowe: FILE_ID, JOB_ID, WEBAPP_URL, SHORTY_SECRET, CLAUDE_API_KEY, WORKDIR (opcjonalnie)
 """
@@ -159,13 +159,29 @@ Do każdego fragmentu napisz (język: {jezyk}):
 - "tytul": chwytliwy, max 60 znaków, bez clickbaitu sprzecznego z treścią;
 - "opis": 1–3 zdania zachęcające do obejrzenia, naturalnym językiem autorki;
 - "hashtagi": 3–5 hashtagów oddzielonych spacjami;
-- "uzasadnienie": jedno zdanie, dlaczego ten fragment się sprawdzi.
+- "uzasadnienie": jedno zdanie, dlaczego ten fragment się sprawdzi;
+- "haczyk": tytuł-pytanie albo zaskakująca teza widoczna przez pierwsze 3 sekundy na pasach pędzla
+  (styl: „Dlaczego / cudza metoda / nie daje Ci cudzych” + akcent „efektów?”): "linie" to 1–3 krótkie linie
+  (razem do 6 słów, każda do 20 znaków), "akcent" to 1–2 najważniejsze słowa kończące zdanie (pokazane na pomarańczowym pasku);
+- "okladka": tytuł na okładkę w stylu miniatur Hannah Fry – krótki, intrygujący, 2–5 słów; "linie" (1–2) i "akcent" (1–2 słowa);
+- "grafiki": 1–3 grafiki ilustrujące treść, tylko tam, gdzie pasują (lepiej mniej niż na siłę). Typy:
+  • "liczba" – pada konkretna liczba/kwota/procent: "etykieta" (np. „JEJ WYNIK MIESIĘCZNIE”), "tekst" (np. „47 000 zł”);
+  • "kroki" – wyliczenie etapów: "etykieta", "punkty" (2–4 elementy po 1–2 słowa), opcjonalnie "akcent" (wynik, np. „70 000?”);
+  • "porownanie" – zestawienie dwóch rzeczy (na cały ekran): "etykieta" (np. „TA SAMA METODA”), "punkty" dokładnie 4:
+    [lewa góra, lewa dół, prawa góra, prawa dół], np. ["Jej marka", "Jej odbiorca", "Twoja marka", "Twój odbiorca"] (po 1–3 słowa);
+  • "haslo" – kluczowe hasło lub dla kogo to jest: "etykieta" (mały nagłówek), "tekst" (do 30 znaków), opcjonalnie "akcent";
+  • "kontrast" – puenta typu „A ≠ B”: "tekst" (np. „Ten sam przepis”), "akcent" (np. „Ten sam wynik”);
+  każda grafika ma "kotwica": 2–5 kolejnych słów DOSŁOWNIE z transkrypcji, w chwili których grafika ma się pojawić;
+  grafiki nie wcześniej niż 4 s od początku, nie w ostatnich 4 s, co najmniej 3 s odstępu; teksty krótkie, po polsku, bez emotek.
 
 Wynik zapisz WYŁĄCZNIE wywołując narzędzie zapisz_shorty (bez odpowiedzi tekstowej).
 
 TRANSKRYPCJA (czasy w sekundach):
 {transkrypcja}"""
 
+
+TYTUL_SCHEMAT = {"type": "object", "properties": {
+    "linie": {"type": "array", "items": {"type": "string"}}, "akcent": {"type": "string"}}, "required": ["linie"]}
 
 NARZEDZIE = {
     "name": "zapisz_shorty",
@@ -178,8 +194,14 @@ NARZEDZIE = {
                 "start": {"type": "number", "description": "początek w sekundach"},
                 "end": {"type": "number", "description": "koniec w sekundach"},
                 "tytul": {"type": "string"}, "opis": {"type": "string"},
-                "hashtagi": {"type": "string"}, "uzasadnienie": {"type": "string"}},
-            "required": ["start", "end", "tytul", "opis", "hashtagi", "uzasadnienie"]}}},
+                "hashtagi": {"type": "string"}, "uzasadnienie": {"type": "string"},
+                "haczyk": TYTUL_SCHEMAT, "okladka": TYTUL_SCHEMAT,
+                "grafiki": {"type": "array", "items": {"type": "object", "properties": {
+                    "typ": {"type": "string", "enum": ["liczba", "kroki", "porownanie", "haslo", "kontrast"]},
+                    "kotwica": {"type": "string"}, "etykieta": {"type": "string"}, "tekst": {"type": "string"},
+                    "akcent": {"type": "string"}, "punkty": {"type": "array", "items": {"type": "string"}}},
+                    "required": ["typ", "kotwica"]}}},
+            "required": ["start", "end", "tytul", "opis", "hashtagi", "uzasadnienie", "haczyk", "okladka", "grafiki"]}}},
         "required": ["shorty"]}}
 
 
@@ -197,7 +219,7 @@ def wybierz_fragmenty(segmenty, ust, dopisek=""):
     for proba in range(3):
         r = requests.post("https://api.anthropic.com/v1/messages", timeout=600, headers={
             "x-api-key": os.environ["CLAUDE_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"},
-            data=json.dumps({"model": MODEL_CLAUDE, "max_tokens": 8000,
+            data=json.dumps({"model": MODEL_CLAUDE, "max_tokens": 16000,
                              "tools": [NARZEDZIE], "tool_choice": {"type": "auto"},
                              "messages": [{"role": "user", "content": prompt}]}))
         if r.status_code in (429, 500, 502, 503, 529):
@@ -261,60 +283,6 @@ def dopasuj_do_slow(frag, slowa, dl_min, dl_max, dlugosc):
     return start, koniec, slowa[a:b + 1]
 
 
-# ───────────────────────── Napisy (ASS) ─────────────────────────
-
-def _t(sek):
-    sek = max(0.0, sek)
-    h = int(sek // 3600); m = int(sek % 3600 // 60); s = sek % 60
-    return f"{h}:{m:02d}:{s:05.2f}"
-
-
-def _esc(t):
-    return t.replace("\\", "").replace("{", "(").replace("}", ")")
-
-
-def napisy_ass(slowa, start, koniec, sciezka):
-    """slowa: czasy bezwzględne; grupy do 3 słów / 16 znaków; aktywne słowo w kolorze marki (pomarańcz)."""
-    grupy, g = [], []
-    for i, w in enumerate(slowa):
-        if g and (len(g) >= 3 or len(" ".join(x["w"] for x in g + [w])) > 15 or w["s"] - g[-1]["e"] > 0.6):
-            grupy.append(g); g = []
-        g.append(w)
-        if re.search(r"[.,!?…:;]$", w["w"]):
-            grupy.append(g); g = []
-    if g:
-        grupy.append(g)
-
-    linie = []
-    for gi, g in enumerate(grupy):
-        nast = grupy[gi + 1][0]["s"] if gi + 1 < len(grupy) else koniec
-        koniec_g = min(nast, g[-1]["e"] + 0.5) if nast - g[-1]["e"] < 1.0 else g[-1]["e"] + 0.3
-        for wi, w in enumerate(g):
-            od = w["s"] if wi else g[0]["s"]
-            do = g[wi + 1]["s"] if wi + 1 < len(g) else koniec_g
-            tekst = " ".join(
-                ("{\\c&H000197F0&}" + _esc(x["w"]) + "{\\c&H00FFFFFF&}") if xi == wi else _esc(x["w"])
-                for xi, x in enumerate(g))
-            linie.append(f"Dialogue: 0,{_t(od - start)},{_t(do - start)},Napis,,0,0,0,,{tekst}")
-
-    naglowek = f"""[Script Info]
-ScriptType: v4.00+
-PlayResX: {OUT_W}
-PlayResY: {OUT_H}
-WrapStyle: 0
-ScaledBorderAndShadow: yes
-
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Napis,Montserrat Black,140,&H00FFFFFF,&H00FFFFFF,&H00201C00,&H99201C00,-1,0,0,0,100,100,1,0,1,9,4,2,50,50,820,1
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-"""
-    with open(sciezka, "w", encoding="utf-8") as f:
-        f.write(naglowek + "\n".join(linie) + "\n")
-
-
 # ───────────────────────── Kadr 9:16 za twarzą ─────────────────────────
 
 def pozycje_twarzy(sciezka, krok_s=0.2):
@@ -338,9 +306,9 @@ def pozycje_twarzy(sciezka, krok_s=0.2):
             twarze = kaskada.detectMultiScale(szary, 1.1, 6, minSize=(40, 40))
             if len(twarze):
                 x, y, w, h = max(twarze, key=lambda t: t[2] * t[3])
-                probki.append((i, (x + w / 2) / skala))
+                probki.append((i, (x + w / 2) / skala, (y + h / 2) / skala, h / skala))
             else:
-                probki.append((i, None))
+                probki.append((i, None, None, None))
         i += 1
     cap.release()
     return probki, i, fps, W, H
@@ -352,7 +320,8 @@ def trasa_kamery(probki, n_klatek, W, szer_kadru):
         return []
     srodek = W / 2
     xs, ostatnia = [], None
-    for _, x in probki:
+    for p in probki:
+        x = p[1]
         if x is not None:
             ostatnia = x
         xs.append(ostatnia)
@@ -385,65 +354,69 @@ def wytnij_segment(src, start, koniec, cel):
                     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", cel], check=True)
 
 
-def zmontuj(segment, ass, cel):
+def _sciezka_twarzy(probki, n, indeks, zastepcza):
+    """Wartości z próbek (indeks 1..3) rozciągnięte na wszystkie klatki."""
+    import numpy as np
+    pk = [(p[0], p[indeks]) for p in probki if p[indeks] is not None]
+    if not pk:
+        return np.full(n, float(zastepcza))
+    return np.interp(np.arange(n), [p[0] for p in pk], [p[1] for p in pk])
+
+
+def zmontuj(segment, warstwy, cel):
+    """Kadr 9:16 za twarzą + warstwy stylu (haczyk, grafiki, napisy). Zwraca czystą klatkę na okładkę (BGR)."""
     import cv2
+    import numpy as np
     probki, n, fps, W, H = pozycje_twarzy(segment)
     pionowe = W * 16 < H * 9
     szer_kadru = W if pionowe else (int(H * 9 / 16) // 2 * 2)
     wys_kadru = int(W * 16 / 9) // 2 * 2 if pionowe else H
     lewe = trasa_kamery(probki, n, W, szer_kadru) if not pionowe else None
     gora = (H - wys_kadru) // 2 if pionowe else 0
-
+    skala = OUT_W / szer_kadru
+    fx = _sciezka_twarzy(probki, n, 1, W / 2)
+    fy = _sciezka_twarzy(probki, n, 2, H * 0.35)
+    fh = _sciezka_twarzy(probki, n, 3, H * 0.2)
+    # klatka na okładkę: największa twarz między 15% a 85% filmu
+    kandydaci = [p for p in probki if p[3] and 0.15 * n <= p[0] <= 0.85 * n]
+    i_okl = max(kandydaci, key=lambda p: p[3])[0] if kandydaci else n // 3
+    _przygotuj(warstwy)
+    D = n / fps
     ff = subprocess.Popen([
         "ffmpeg", "-y", "-v", "error",
         "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{OUT_W}x{OUT_H}", "-r", f"{fps:.5f}", "-i", "-",
         "-i", segment, "-map", "0:v", "-map", "1:a?",
-        "-vf", f"ass={ass}:fontsdir={katalog_czcionek()}", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+        "-af", f"loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=out:st={max(0, D - 0.3):.3f}:d=0.3",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", "-shortest", cel],
         stdin=subprocess.PIPE)
     cap = cv2.VideoCapture(segment)
-    i = 0
+    i, baza_okl = 0, None
     while True:
         ok, kl = cap.read()
         if not ok:
             break
         if pionowe:
             wyc = kl[gora:gora + wys_kadru, :]
+            l = 0
         else:
             l = lewe[min(i, len(lewe) - 1)]
             wyc = kl[:, l:l + szer_kadru]
-        ff.stdin.write(cv2.resize(wyc, (OUT_W, OUT_H), interpolation=cv2.INTER_CUBIC).tobytes())
+        klatka = cv2.resize(wyc, (OUT_W, OUT_H), interpolation=cv2.INTER_CUBIC)
+        j = min(i, n - 1)
+        twarz = ((fx[j] - l) * skala, (fy[j] - gora) * skala, fh[j] * skala)
+        if i == i_okl:
+            baza_okl = klatka.copy()
+        ff.stdin.write(nalozenia(klatka, i / fps, warstwy, twarz).tobytes())
         i += 1
     cap.release()
     ff.stdin.close()
     if ff.wait() != 0:
         raise RuntimeError("ffmpeg: błąd montażu")
+    return baza_okl
 
 
-# ───────────────────────── Plansza końcowa i branding ─────────────────────────
-
-CZCIONKA_URL = "https://github.com/google/fonts/raw/main/ofl/dmserifdisplay/DMSerifDisplay-Regular.ttf"
-MONTSERRAT_URL = "https://github.com/google/fonts/raw/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf"
-
-
-def katalog_czcionek():
-    """Czcionki napisów pobierane przy pierwszym użyciu (niezależnie od pakietów systemu)."""
-    kat = os.path.join(WORK, "czcionki")
-    os.makedirs(kat, exist_ok=True)
-    cel = os.path.join(kat, "Montserrat-wght.ttf")
-    if not os.path.exists(cel):
-        try:
-            r = requests.get(MONTSERRAT_URL, timeout=60)
-            r.raise_for_status()
-            with open(cel, "wb") as f:
-                f.write(r.content)
-        except Exception as e:
-            print(f"[ostrzeżenie] czcionka Montserrat: {e}", flush=True)
-    return kat
-PLANSZA_S = 2.5     # długość planszy (s)
-PRZENIKANIE = 0.35  # przenikanie film → plansza (s)
-
+# ───────────────────────── Pliki marki z Dysku ─────────────────────────
 
 def pobierz_plik_dysku(file_id, cel):
     r = requests.get(f"https://www.googleapis.com/drive/v3/files/{file_id}?alt=media&supportsAllDrives=true",
@@ -455,67 +428,610 @@ def pobierz_plik_dysku(file_id, cel):
     return cel
 
 
-def przygotuj_plansze(ust, nr_odcinka):
-    """Plansza 1080×1920: Plansza_short + kółko z numerem odcinka. Zwraca ścieżkę PNG albo None."""
-    from PIL import Image, ImageDraw, ImageFont
-    if not ust.get("plansza_id"):
+# ───────────────────────── Styl marki: haczyk, napisy frazami, grafiki, okładka ─────────────────────────
+# Wzorce: rolki referencyjne A i B („3 Branding”) + Shorty Hannah Fry. Kolory i kroje marki „Marka osobista pod lupą”.
+
+GRANAT = (11, 36, 48)
+TURKUS = (12, 84, 108)
+POMARANCZ = (240, 150, 12)
+KREM = (252, 246, 232)
+BIALY = (255, 255, 255)
+
+HOOK_S = 3.0          # jak długo widać tytuł-haczyk na początku
+NAPISY_Y = 1300       # środek etykiety z napisem (ok. 68% wysokości, jak w rolkach referencyjnych)
+NAPIS_ROZMIAR = 58
+NAPIS_MAX_ZN = 40     # maks. znaków we frazie (2 linie)
+
+ASSETY = {  # pliki z folderu „3 Branding”
+    "logo": "1l62_tRiknL23yUalWVDZafp1Uc4e9q_1",
+    "tlo_turkus": "1hg2tcxv87BdeJQR9RmmVMxQ2FTkiKJKp",
+    "tlo_bez": "1DdjWo3EUcSQXgrRjh-x9VRtPR5XHsEt8",
+}
+FONTY = {
+    "serif": "dmserifdisplay/DMSerifDisplay-Regular.ttf",
+    "serif_i": "dmserifdisplay/DMSerifDisplay-Italic.ttf",
+    "black": "lato/Lato-Black.ttf",
+    "bold": "lato/Lato-Bold.ttf",
+    "oswald": "oswald/Oswald%5Bwght%5D.ttf",
+}
+_cache_fontow, _cache_assetow = {}, {}
+
+
+def czcionka(rodzaj, rozmiar):
+    from PIL import ImageFont
+    klucz = (rodzaj, int(rozmiar))
+    if klucz in _cache_fontow:
+        return _cache_fontow[klucz]
+    kat = os.path.join(WORK, "czcionki")
+    os.makedirs(kat, exist_ok=True)
+    sciezka = os.path.join(kat, os.path.basename(FONTY[rodzaj]).replace("%5B", "[").replace("%5D", "]"))
+    if not os.path.exists(sciezka) or os.path.getsize(sciezka) < 10000:
+        for baza in ("https://raw.githubusercontent.com/google/fonts/main/ofl/", "https://github.com/google/fonts/raw/main/ofl/"):
+            try:
+                r = requests.get(baza + FONTY[rodzaj], timeout=60)
+                if r.status_code == 200 and len(r.content) > 10000:
+                    with open(sciezka, "wb") as f:
+                        f.write(r.content)
+                    break
+            except requests.RequestException:
+                pass
+    f = ImageFont.truetype(sciezka, int(rozmiar))
+    if rodzaj == "oswald":
+        try:
+            f.set_variation_by_axes([700])
+        except Exception:
+            pass
+    _cache_fontow[klucz] = f
+    return f
+
+
+def asset(nazwa):
+    """Grafika z folderu „3 Branding” (RGBA) albo None, gdy nie da się pobrać."""
+    from PIL import Image
+    if nazwa in _cache_assetow:
+        return _cache_assetow[nazwa]
+    sciezka = os.path.join(WORK, f"asset_{nazwa}.png")
+    try:
+        if not os.path.exists(sciezka):
+            pobierz_plik_dysku(ASSETY[nazwa], sciezka)
+        im = Image.open(sciezka).convert("RGBA")
+    except Exception as e:
+        print(f"[ostrzeżenie] grafika {nazwa}: {e}", flush=True)
+        im = None
+    _cache_assetow[nazwa] = im
+    return im
+
+
+def _bbox(tekst, f):
+    from PIL import Image, ImageDraw
+    return ImageDraw.Draw(Image.new("L", (1, 1))).textbbox((0, 0), tekst, font=f)
+
+
+def _szer(tekst, f):
+    b = _bbox(tekst, f)
+    return b[2] - b[0]
+
+
+def _dopasuj(tekst, rodzaj, max_w, rozmiar, minimum=28):
+    while rozmiar > minimum and _szer(tekst, czcionka(rodzaj, rozmiar)) > max_w:
+        rozmiar -= 2
+    return czcionka(rodzaj, rozmiar)
+
+
+def _zawin(tekst, f, max_w):
+    linie, akt = [], ""
+    for slowo in tekst.split():
+        prob = (akt + " " + slowo).strip()
+        if akt and _szer(prob, f) > max_w:
+            linie.append(akt)
+            akt = slowo
+        else:
+            akt = prob
+    if akt:
+        linie.append(akt)
+    return linie
+
+
+def _tekst_srodek(d, cx, cy, tekst, f, kolor):
+    x0, y0, x1, y1 = d.textbbox((0, 0), tekst, font=f)
+    d.text((cx - (x0 + x1) / 2, cy - (y0 + y1) / 2), tekst, font=f, fill=kolor)
+
+
+def pedzel(w, h, kolor, ziarno=0):
+    """Pociągnięcie pędzlem (postrzępione końce, suche smugi) jak paski w logo i miniaturach."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+    rng = np.random.default_rng(ziarno + 7)
+    W, H = int(w), int(h)
+    ys = np.arange(H)[:, None]
+    xs = np.arange(W)[None, :]
+    # górna i dolna krawędź lekko falują
+    gora = (rng.normal(0, 1, W // 8 + 2).cumsum() * 0.8)
+    dol = (rng.normal(0, 1, W // 8 + 2).cumsum() * 0.8)
+    gora = np.interp(np.arange(W), np.linspace(0, W, len(gora)), gora - gora.mean()) + H * 0.06
+    dol = np.interp(np.arange(W), np.linspace(0, W, len(dol)), dol - dol.mean()) + H * 0.94
+    maska = (ys >= gora[None, :]) & (ys <= dol[None, :])
+    # końce: każda „nitka” włosia kończy się gdzie indziej
+    nitki = np.interp(np.arange(H), np.linspace(0, H, H // 3 + 2), rng.uniform(0, 1, H // 3 + 2))
+    lewy = (0.02 + 0.07 * nitki + 0.03 * rng.uniform(0, 1, H)) * W
+    nitki2 = np.interp(np.arange(H), np.linspace(0, H, H // 3 + 2), rng.uniform(0, 1, H // 3 + 2))
+    prawy = W - (0.02 + 0.07 * nitki2 + 0.03 * rng.uniform(0, 1, H)) * W
+    maska &= (xs >= lewy[:, None]) & (xs <= prawy[:, None])
+    alfa = maska.astype(np.float32)
+    # suche smugi przy krawędziach
+    smugi = rng.uniform(0.75, 1.0, (H, 1)) * np.ones((1, W), np.float32)
+    brzeg = np.minimum(xs - lewy[:, None], prawy[:, None] - xs) / (0.12 * W)
+    alfa *= np.where(brzeg < 1, np.clip(smugi + brzeg * 0.3, 0, 1), 1.0)
+    ziarnko = rng.uniform(0.9, 1.0, (H, W)).astype(np.float32)
+    alfa = np.clip(alfa * ziarnko, 0, 1)
+    im = Image.fromarray((alfa * 255).astype(np.uint8), "L").filter(ImageFilter.GaussianBlur(0.8))
+    kol = Image.new("RGBA", (W, H), kolor + (255,))
+    kol.putalpha(im)
+    # delikatna faktura farby
+    tekstura = (rng.uniform(-10, 10, (H // 4 + 1, W // 4 + 1))).repeat(4, 0).repeat(4, 1)[:H, :W]
+    arr = np.array(kol).astype(np.float32)
+    arr[..., :3] = np.clip(arr[..., :3] + tekstura[..., None], 0, 255)
+    return Image.fromarray(arr.astype(np.uint8), "RGBA")
+
+
+def pasek(tekst, rodzaj, rozmiar, kolor_tekstu, kolor_pedzla, max_w=980, ziarno=0, pad_x=70, pad_y=26):
+    """Tekst na pasku pędzla."""
+    from PIL import ImageDraw
+    f = _dopasuj(tekst, rodzaj, max_w - 2 * pad_x, rozmiar)
+    x0, y0, x1, y1 = _bbox(tekst, f)
+    w, h = (x1 - x0) + 2 * pad_x, (y1 - y0) + 2 * pad_y
+    im = pedzel(w, h, kolor_pedzla, ziarno)
+    _tekst_srodek(ImageDraw.Draw(im), w / 2, h / 2, tekst, f, kolor_tekstu)
+    return im
+
+
+def zaokraglony(w, h, kolor, alfa=235, r=24):
+    from PIL import Image, ImageDraw
+    im = Image.new("RGBA", (int(w), int(h)), (0, 0, 0, 0))
+    ImageDraw.Draw(im).rounded_rectangle((0, 0, w - 1, h - 1), r, fill=kolor + (alfa,))
+    return im
+
+
+def pigulka(tekst, wypelniona, max_w=440, h=104):
+    """Owalny przycisk jak w infografice z rolki B: kontur biały albo pędzel."""
+    from PIL import Image, ImageDraw
+    f = _dopasuj(tekst.upper(), "black", max_w - 60, 40, 24)
+    if wypelniona:
+        im = pedzel(max_w, h, wypelniona[0], hash(tekst) % 97)
+        _tekst_srodek(ImageDraw.Draw(im), max_w / 2, h / 2, tekst.upper(), f, wypelniona[1])
+        return im
+    im = Image.new("RGBA", (max_w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((3, 3, max_w - 4, h - 4), h // 2, fill=GRANAT + (255,), outline=BIALY + (255,), width=5)
+    _tekst_srodek(d, max_w / 2, h / 2, tekst.upper(), f, BIALY)
+    return im
+
+
+# ── Warstwy: obraz RGBA z czasem i animacją; składane w zmontuj() klatka po klatce ──
+
+def warstwa(img, x, y, od, do, anim="fade", zaslania=False, **dod):
+    return {"img": img, "x": int(x), "y": int(y), "od": od, "do": do, "anim": anim, "zaslania": zaslania, **dod}
+
+
+def haczyk_warstwy(haczyk, D):
+    """Tytuł-pytanie na pasach pędzla na przyciemnionym obrazie (pierwsze ~3 s)."""
+    from PIL import Image
+    linie = [l.strip() for l in (haczyk or {}).get("linie", []) if l and l.strip()][:3]
+    akcent = ((haczyk or {}).get("akcent") or "").strip()
+    if not linie and not akcent:
+        return []
+    koniec = min(HOOK_S, max(1.5, D - 1))
+    # linie granatowym szeryfem na jednym kremowym pędzlu; najdłuższa linia największa
+    najdl = max(linie, key=len) if linie else ""
+    obrazy = []
+    for l in linie:
+        rozm = 92 if l == najdl else 70
+        obrazy.append((l, _dopasuj(l, "serif", 820, rozm)))
+    out = []
+    if obrazy:
+        wys = sum(_bbox(l, f)[3] - _bbox(l, f)[1] + 22 for l, f in obrazy) + 70
+        szer = max(_szer(l, f) for l, f in obrazy) + 150
+        blok = pedzel(szer, wys, KREM, 3)
+        from PIL import ImageDraw
+        d = ImageDraw.Draw(blok)
+        y = 35
+        for l, f in obrazy:
+            h = _bbox(l, f)[3] - _bbox(l, f)[1]
+            _tekst_srodek(d, szer / 2, y + h / 2, l, f, GRANAT)
+            y += h + 22
+        blok = blok.rotate(3, expand=True, resample=Image.BICUBIC)
+        y0 = int(OUT_H * 0.47 - blok.height / 2)
+        out.append(warstwa(blok, (OUT_W - blok.width) / 2, y0, 0.0, koniec, "brak_wejscia", True, ciemno=True))
+        y_ak = y0 + blok.height - 40
+    else:
+        y_ak = int(OUT_H * 0.5)
+    if akcent:
+        p = pasek(akcent, "serif", 84, KREM, POMARANCZ, 860, 5).rotate(2, expand=True, resample=Image.BICUBIC)
+        out.append(warstwa(p, (OUT_W - p.width) / 2 + 30, y_ak, 0.55 if obrazy else 0.0, koniec, "wipe", True,
+                           ciemno=not obrazy))
+    return out
+
+
+def frazy(slowa, start, koniec):
+    """Napisy frazami (do ~40 znaków, 1–2 linie) – czasy względem początku Shorta."""
+    grupy, g = [], []
+    for w in slowa:
+        dl = len(" ".join(x["w"] for x in g + [w]))
+        if g and (dl > NAPIS_MAX_ZN or w["s"] - g[-1]["e"] > 0.5):
+            grupy.append(g)
+            g = []
+        g.append(w)
+        if re.search(r"[.!?…]$", w["w"]) or (re.search(r"[,:;]$", w["w"]) and dl > 18):
+            grupy.append(g)
+            g = []
+    if g:
+        grupy.append(g)
+    out = []
+    for i, g in enumerate(grupy):
+        nast = grupy[i + 1][0]["s"] if i + 1 < len(grupy) else koniec
+        do = nast if nast - g[-1]["e"] < 0.6 else g[-1]["e"] + 0.25
+        tekst = " ".join(x["w"] for x in g)
+        tekst = re.sub(r"[.,;:…]+$", "", tekst) if not tekst.endswith("?") and not tekst.endswith("!") else tekst
+        out.append((max(0.0, g[0]["s"] - start), max(0.1, do - start), tekst))
+    return out
+
+
+def napis_warstwa(tekst, od, do):
+    """Biały pogrubiony tekst na granatowej zaokrąglonej etykiecie."""
+    from PIL import Image, ImageDraw
+    f = czcionka("black", NAPIS_ROZMIAR)
+    linie = _zawin(tekst, f, 860)
+    if len(linie) > 2:  # bardzo długie słowa – zmniejsz
+        f = czcionka("black", NAPIS_ROZMIAR - 10)
+        linie = _zawin(tekst, f, 900)[:3]
+    if len(linie) == 2:  # wyrównaj linie (jak w rolkach: „zarabiania miesięcznie / właśnie takich pieniędzy”)
+        slowa_ = tekst.split()
+        najlepszy = min(range(1, len(slowa_)), key=lambda k: abs(_szer(" ".join(slowa_[:k]), f) - _szer(" ".join(slowa_[k:]), f)))
+        linie = [" ".join(slowa_[:najlepszy]), " ".join(slowa_[najlepszy:])]
+    lh = int(f.size * 1.18)
+    w = max(_szer(l, f) for l in linie) + 56
+    h = lh * len(linie) + 30
+    im = zaokraglony(w, h, GRANAT, 238, 22)
+    d = ImageDraw.Draw(im)
+    for i, l in enumerate(linie):
+        _tekst_srodek(d, w / 2, 15 + lh * i + lh / 2, l, f, BIALY)
+    return warstwa(im, (OUT_W - w) / 2, NAPISY_Y - h / 2, od, do, "napis")
+
+
+def _karta(w, h):
+    """Granatowa karta z pomarańczowym akcentem po lewej (styl B)."""
+    from PIL import ImageDraw
+    im = zaokraglony(w, h, GRANAT, 240, 26)
+    ImageDraw.Draw(im).rounded_rectangle((0, 18, 11, h - 18), 4, fill=POMARANCZ + (255,))
+    return im
+
+
+def grafika_warstwy(g, od, nr=0):
+    """Warstwy jednej grafiki. g: {typ, etykieta, tekst, akcent, punkty}. Zwraca (warstwy, koniec)."""
+    from PIL import Image, ImageDraw
+    typ = (g.get("typ") or "").lower()
+    etykieta = (g.get("etykieta") or "").strip()
+    tekst = (g.get("tekst") or "").strip()
+    akcent = (g.get("akcent") or "").strip()
+    punkty = [p.strip() for p in (g.get("punkty") or []) if p and p.strip()]
+    out = []
+
+    if typ == "liczba" and tekst:
+        fw = _dopasuj(tekst, "black", 780, 150, 60)
+        hw = _bbox(tekst, fw)[3] - _bbox(tekst, fw)[1]
+        w, h = 900, 90 + hw + 80
+        im = _karta(w, h)
+        d = ImageDraw.Draw(im)
+        if etykieta:
+            d.text((56, 38), etykieta.upper(), font=_dopasuj(etykieta.upper(), "bold", 780, 36), fill=POMARANCZ)
+        b = _bbox(tekst, fw)
+        d.text((56 - b[0], 95 - b[1]), tekst, font=fw, fill=BIALY)
+        d.rounded_rectangle((56, h - 44, w - 56, h - 36), 3, fill=POMARANCZ + (255,))
+        do = od + 2.8
+        out.append(warstwa(im, (OUT_W - w) / 2, OUT_H * 0.50 - h / 2, od, do, "pop", True))
+        return out, do
+
+    if typ == "kroki" and punkty:
+        punkty = punkty[:3 if akcent else 4]
+        n = len(punkty)
+        w = 920
+        fl = _dopasuj(etykieta.upper(), "bold", 820, 34) if etykieta else None
+        f_pkt = czcionka("bold", 30)
+        opisy = [_zawin(p, f_pkt, 190)[:2] for p in punkty]
+        ma_opisy = any(len(p) > 2 for p in punkty)
+        h = 100 + 110 + (90 if ma_opisy else 30)
+        im = _karta(w, h)
+        d = ImageDraw.Draw(im)
+        if fl:
+            d.text((56, 34), etykieta.upper(), font=fl, fill=POMARANCZ)
+        dostepne = w - 112 - (230 if akcent else 0)
+        krok = dostepne / max(1, n)
+        cy = 100 + 55
+        xs = [56 + krok * (i + 0.5) for i in range(n)]
+        if n > 1:
+            d.line((xs[0], cy, xs[-1] + (krok * 0.5 if akcent else 0), cy), fill=POMARANCZ + (255,), width=6)
+        out.append(warstwa(im, (OUT_W - w) / 2, OUT_H * 0.48 - h / 2, od, od + 1, "pop", True))
+        x0, y0 = (OUT_W - w) / 2, OUT_H * 0.48 - h / 2
+        for i, (cx, p) in enumerate(zip(xs, punkty)):
+            kolko = Image.new("RGBA", (220, 200), (0, 0, 0, 0))
+            dk = ImageDraw.Draw(kolko)
+            dk.ellipse((60, 5, 160, 105), fill=KREM + (255,), outline=POMARANCZ + (255,), width=4)
+            num = p if len(p) <= 2 else str(i + 1)
+            _tekst_srodek(dk, 110, 55, num, czcionka("black", 52), GRANAT)
+            if len(p) > 2:
+                for j, l in enumerate(opisy[i]):
+                    _tekst_srodek(dk, 110, 135 + j * 36, l, f_pkt, BIALY)
+            out.append(warstwa(kolko, x0 + cx - 110, y0 + cy - 55, od + 0.35 + 0.45 * i, 0, "pop", True))
+        if akcent:
+            p = pasek(akcent, "black", 40, KREM, POMARANCZ, 300, 11, 40, 18)
+            out.append(warstwa(p, x0 + w - 56 - p.width, y0 + cy - p.height / 2,
+                               od + 0.35 + 0.45 * n, 0, "wipe", True))
+        do = od + 0.35 + 0.45 * (n + (1 if akcent else 0)) + 2.0
+        for x in out:
+            x["do"] = do
+        return out, do
+
+    if typ == "porownanie" and len(punkty) >= 4:
+        # pełny ekran: granatowa siatka, dwie kolumny, ≠, okienko z Barbarą, logo
+        tlo = Image.new("RGBA", (OUT_W, OUT_H), GRANAT + (255,))
+        d = ImageDraw.Draw(tlo)
+        for x in range(0, OUT_W, 54):
+            d.line((x, 0, x, OUT_H), fill=(30, 58, 70, 255), width=1)
+        for y in range(0, OUT_H, 54):
+            d.line((0, y, OUT_W, y), fill=(30, 58, 70, 255), width=1)
+        if etykieta:
+            _tekst_srodek(d, OUT_W / 2, 270, etykieta.upper(), _dopasuj(etykieta.upper(), "bold", 900, 48), POMARANCZ)
+        logo = asset("logo")
+        if logo:
+            lg = logo.resize((360, int(360 * logo.height / logo.width)), Image.LANCZOS)
+            tlo.alpha_composite(lg, ((OUT_W - lg.width) // 2, 1560))
+        do = od + 4.2
+        out.append(warstwa(tlo, 0, 0, od, do, "fade", True))
+        lx, px, y1, y2 = 290, 790, 440, 720
+
+        def kolumna(gorny, dolny, styl_g, styl_d):
+            im = Image.new("RGBA", (460, 400), (0, 0, 0, 0))
+            im.alpha_composite(pigulka(gorny, styl_g), (10, 0))
+            im.alpha_composite(pigulka(dolny, styl_d), (10, y2 - y1))
+            dd = ImageDraw.Draw(im)
+            dd.line((230, 125, 230, 245), fill=POMARANCZ + (255,), width=7)
+            dd.polygon([(210, 235), (250, 235), (230, 262)], fill=POMARANCZ + (255,))
+            return im
+        out.append(warstwa(kolumna(punkty[0], punkty[1], None, None), lx - 230, y1 - 52, od + 0.25, do, "pop", True))
+        out.append(warstwa(kolumna(punkty[2], punkty[3], (POMARANCZ, KREM), (KREM, GRANAT)), px - 230, y1 - 52,
+                           od + 0.9, do, "wipe", True))
+        rozne = Image.new("RGBA", (90, 110), (0, 0, 0, 0))
+        _tekst_srodek(ImageDraw.Draw(rozne), 45, 55, "≠", czcionka("black", 110), POMARANCZ)
+        out.append(warstwa(rozne, OUT_W / 2 - 45, y2 - 55, od + 1.6, do, "pop", True))
+        out.append(warstwa(None, 0, 0, od + 0.25, do, "kolo", True, kolo=(OUT_W // 2, 1180, 250)))
+        return out, do
+
+    if typ == "haslo" and tekst:
+        # panel w dolnej części (styl A): turkusowa tekstura albo pergamin
+        pergamin = nr % 2 == 1
+        tlo = asset("tlo_bez" if pergamin else "tlo_turkus")
+        ph = 700
+        if tlo:
+            panel = tlo.resize((OUT_W, int(OUT_W * tlo.height / tlo.width)), Image.LANCZOS).crop((0, 400, OUT_W, 400 + ph))
+        else:
+            panel = Image.new("RGBA", (OUT_W, ph), (KREM if pergamin else TURKUS) + (255,))
+        d = ImageDraw.Draw(panel)
+        d.rectangle((0, 0, OUT_W, 5), fill=POMARANCZ + (255,))
+        if etykieta:
+            _tekst_srodek(d, OUT_W / 2, 80, etykieta, _dopasuj(etykieta, "serif", 900, 44), GRANAT if pergamin else KREM)
+        do = od + (3.6 if akcent else 3.0)
+        out.append(warstwa(panel, 0, OUT_H - ph, od, do, "slide", True))
+        p1 = pasek(tekst, "serif", 66, GRANAT if not pergamin else KREM, KREM if not pergamin else TURKUS, 960, 21)
+        out.append(warstwa(p1, (OUT_W - p1.width) / 2, OUT_H - ph + 140, od + 0.3, do, "wipe", True))
+        if akcent:
+            p2 = pasek(akcent, "serif", 60, KREM, POMARANCZ, 960, 22)
+            out.append(warstwa(p2, (OUT_W - p2.width) / 2, OUT_H - ph + 150 + p1.height, od + 0.9, do, "wipe", True))
+        return out, do
+
+    if typ == "kontrast" and tekst and akcent:
+        w, h = 900, 380
+        im = _karta(w, h)
+        d = ImageDraw.Draw(im)
+        im.alpha_composite(pigulka(tekst, None, 600, 100), (150, 40))
+        _tekst_srodek(d, w / 2, 190, "≠", czcionka("black", 80), POMARANCZ)
+        do = od + 3.2
+        y = OUT_H * 0.47 - h / 2
+        out.append(warstwa(im, (OUT_W - w) / 2, y, od, do, "pop", True))
+        p = pasek(akcent.upper(), "black", 46, KREM, POMARANCZ, 640, 31, 50, 22)
+        out.append(warstwa(p, (OUT_W - p.width) / 2, y + 250 - p.height / 2 + 20, od + 0.8, do, "wipe", True))
+        return out, do
+    return [], od
+
+
+def _norm(s):
+    return re.sub(r"[^\w]", "", s.lower(), flags=re.U)
+
+
+def czas_kotwicy(kotwica, slowa):
+    """Bezwzględny czas pierwszego słowa cytatu z transkrypcji (dopasowanie po 1–3 pierwszych słowach)."""
+    k = [_norm(x) for x in (kotwica or "").split() if _norm(x)]
+    if not k:
         return None
-    tlo = Image.open(pobierz_plik_dysku(ust["plansza_id"], os.path.join(WORK, "plansza.png"))).convert("RGBA")
-    tlo = tlo.resize((OUT_W, OUT_H), Image.LANCZOS)
-    nr = str(nr_odcinka or "").strip()
-    if nr and ust.get("kolko_id"):
-        kolko = Image.open(pobierz_plik_dysku(ust["kolko_id"], os.path.join(WORK, "kolko.png"))).convert("RGBA")
-        czcionka = os.path.join(WORK, "DMSerifDisplay.ttf")
-        if not os.path.exists(czcionka):
-            with open(czcionka, "wb") as f:
-                f.write(requests.get(CZCIONKA_URL, timeout=60).content)
-        k = kolko.width / 1254  # współrzędne środka kółka zmierzone na pliku 1254×1254
-        cx, cy = 731 * k, 641 * k
-        d = ImageDraw.Draw(kolko)
-        tekst, rozmiar = f"#{nr}", int(430 * k)
-        while True:
-            f = ImageFont.truetype(czcionka, rozmiar)
-            x0, y0, x1, y1 = d.textbbox((0, 0), tekst, font=f)
-            if x1 - x0 <= 540 * k or rozmiar < 60:
-                break
-            rozmiar -= 10
-        d.text((cx - (x0 + x1) / 2, cy - (y0 + y1) / 2), tekst, font=f, fill=(0, 28, 32, 255))
-        S = 330
-        tlo.alpha_composite(kolko.resize((S, S), Image.LANCZOS), (OUT_W - S - 20, 770))
-    cel = os.path.join(WORK, "plansza_gotowa.png")
-    tlo.convert("RGB").save(cel)
-    return cel
+    n = [_norm(w["w"]) for w in slowa]
+    for dl in (min(3, len(k)), 2, 1):
+        if dl > len(k):
+            continue
+        for i in range(len(n) - dl + 1):
+            if n[i:i + dl] == k[:dl] and (dl > 1 or len(k[0]) > 4):
+                return slowa[i]["s"]
+    return None
 
 
-def doklej_plansze(film, plansza, cel):
-    info = ffprobe(film)
-    D = float(info["format"]["duration"])
-    v = next(st for st in info["streams"] if st["codec_type"] == "video")
-    num, den = (v.get("r_frame_rate") or "30/1").split("/")
-    fps = float(num) / float(den or 1)
-    calosc = D + PLANSZA_S - PRZENIKANIE
-    filtr = (f"[1:v]fps={fps:.5f},scale={OUT_W}:{OUT_H},format=yuv420p,setsar=1[c];"
-             f"[0:v]fps={fps:.5f},format=yuv420p,setsar=1[m];"
-             f"[m][c]xfade=transition=fade:duration={PRZENIKANIE}:offset={D - PRZENIKANIE:.3f}[v];"
-             f"[0:a]afade=t=out:st={max(0, D - 0.5):.3f}:d=0.5,apad[a]")
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", film, "-loop", "1", "-t", f"{PLANSZA_S}", "-i", plansza,
-                    "-filter_complex", filtr, "-map", "[v]", "-map", "[a]", "-t", f"{calosc:.3f}",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", cel], check=True)
+def zaplanuj_warstwy(f, D):
+    """Wszystkie warstwy Shorta: haczyk, grafiki z planu AI, napisy (bez kolizji)."""
+    warstwy = haczyk_warstwy(f.get("haczyk") or {"linie": [f.get("tytul", "")]}, D)
+    zajete = [(0.0, HOOK_S if warstwy else 0.0)]
+    for nr, g in enumerate(f.get("grafiki") or []):
+        t = czas_kotwicy(g.get("kotwica"), f["slowa"])
+        if t is None:
+            print(f"[grafika] pominięta (nie znaleziono cytatu): {g.get('kotwica')}", flush=True)
+            continue
+        od = max(t - f["start"] - 0.15, zajete[-1][1] + 0.8 if zajete else 0, HOOK_S + 0.4)
+        if od > D - 3.0:
+            print(f"[grafika] pominięta (za blisko końca): {g.get('typ')}", flush=True)
+            continue
+        w, do = grafika_warstwy(g, od, nr)
+        if not w:
+            print(f"[grafika] pominięta (niepełne dane): {g}", flush=True)
+            continue
+        if do > D - 1.2:
+            for x in w:
+                x["do"] = min(x["do"], D - 1.2)
+            do = D - 1.2
+        warstwy += w
+        zajete.append((od, do))
+        print(f"[grafika] {g.get('typ')} {od:.1f}–{do:.1f} s", flush=True)
+    for od, do, tekst in frazy(f["slowa"], f["start"], f["koniec"]):
+        warstwy.append(napis_warstwa(tekst, od, min(do, D)))
+    return warstwy
 
 
-def podglad(film, cel):
-    """Arkusz kontrolny JPG: 4 klatki (początek, środek, ostatnia sekunda filmu, plansza)."""
+def _przygotuj(warstwy):
+    import numpy as np
+    for x in warstwy:
+        if x["img"] is not None:
+            a = np.asarray(x["img"], dtype=np.float32)
+            x["rgb"] = a[..., [2, 1, 0]].copy()  # BGR jak w OpenCV
+            x["a"] = a[..., 3:4] / 255.0
+    return warstwy
+
+
+def _wspolczynnik(x, t):
+    if t < x["od"] or t >= x["do"]:
+        return 0.0
+    wej = 1.0 if x["anim"] in ("brak_wejscia",) else min(1.0, (t - x["od"]) / (0.12 if x["anim"] == "napis" else 0.25))
+    wyj = min(1.0, (x["do"] - t) / (0.1 if x["anim"] == "napis" else 0.25))
+    return max(0.0, min(wej, wyj))
+
+
+def nalozenia(kl, t, warstwy, twarz):
+    """Składa warstwy na klatce BGR (uint8 1080×1920). twarz = (x, y, wys) w kadrze wyjściowym."""
+    import numpy as np
+    import cv2
+    aktywne = [(x, _wspolczynnik(x, t)) for x in warstwy]
+    aktywne = [(x, k) for x, k in aktywne if k > 0]
+    if not aktywne:
+        return kl
+    zaslona = any(x["zaslania"] for x, _ in aktywne)
+    ram = kl.astype(np.float32)
+    ciemno = max([k for x, k in aktywne if x.get("ciemno")] or [0])
+    if ciemno:
+        ram = ram * (1 - 0.6 * ciemno) + np.array(GRANAT[::-1], np.float32) * 0.6 * ciemno
+    for x, k in aktywne:
+        if x["anim"] == "napis" and zaslona:
+            continue
+        if x["anim"] == "kolo":
+            cx, cy, r = x["kolo"]
+            fx, fy, fh = twarz
+            bok = int(min(max(fh * 2.6, 300), OUT_W, OUT_H))
+            y0 = int(np.clip(fy - bok * 0.45, 0, OUT_H - bok)); x0 = int(np.clip(fx - bok / 2, 0, OUT_W - bok))
+            wyc = cv2.resize(kl[y0:y0 + bok, x0:x0 + bok], (2 * r, 2 * r)).astype(np.float32)
+            yy, xx = np.mgrid[-r:r, -r:r]
+            odl = np.sqrt(xx ** 2 + yy ** 2)
+            m = np.clip(r - odl, 0, 1)[..., None] * k
+            pierscien = (np.clip(r - odl, 0, 1) * np.clip(odl - (r - 9), 0, 1))[..., None]
+            obsz = ram[cy - r:cy + r, cx - r:cx + r]
+            obsz[:] = obsz * (1 - m) + wyc * m
+            obsz[:] = obsz * (1 - pierscien * k) + np.array(POMARANCZ[::-1], np.float32) * pierscien * k
+            continue
+        rgb, a = x["rgb"], x["a"] * k
+        dy = int((1 - k) * 40) if x["anim"] in ("pop", "slide") and t - x["od"] < 0.3 else 0
+        if x["anim"] == "wipe":
+            post = min(1.0, (t - x["od"]) / 0.45)
+            post = 1 - (1 - post) ** 3
+            kol = np.clip((np.arange(rgb.shape[1]) - post * rgb.shape[1]) / -25.0, 0, 1)[None, :, None]
+            a = x["a"] * kol * min(1.0, (x["do"] - t) / 0.25)
+        y0, x0 = x["y"] + dy, x["x"]
+        y1, x1 = min(OUT_H, y0 + rgb.shape[0]), min(OUT_W, x0 + rgb.shape[1])
+        sy, sx = max(0, -y0), max(0, -x0)
+        y0, x0 = max(0, y0), max(0, x0)
+        if y1 <= y0 or x1 <= x0:
+            continue
+        rr = rgb[sy:sy + (y1 - y0), sx:sx + (x1 - x0)]
+        aa = a[sy:sy + (y1 - y0), sx:sx + (x1 - x0)]
+        obsz = ram[y0:y1, x0:x1]
+        obsz[:] = obsz * (1 - aa) + rr * aa
+    return np.clip(ram, 0, 255).astype(np.uint8)
+
+
+# ── Okładka (miniatura) w stylu Hannah Fry: twarz + tytuł, różne kroje i układy ──
+
+def okladka(baza_bgr, tytul, wariant):
+    """baza_bgr: czysta klatka 1080×1920. tytul: {linie: [...], akcent}. Zwraca PIL RGB."""
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFilter
+    im = Image.fromarray(baza_bgr[..., ::-1]).convert("RGBA")
+    # przyciemnienie dolnej części dla czytelności
+    grad = np.zeros((OUT_H, OUT_W), np.float32)
+    grad[int(OUT_H * 0.45):] = np.linspace(0, 0.85, OUT_H - int(OUT_H * 0.45))[:, None]
+    cien = Image.fromarray((grad * 255).astype(np.uint8), "L")
+    warstwa_c = Image.new("RGBA", im.size, GRANAT + (255,))
+    warstwa_c.putalpha(cien)
+    im.alpha_composite(warstwa_c)
+    linie = [l for l in (tytul.get("linie") or []) if l][:3]
+    akcent = (tytul.get("akcent") or "").strip()
+    elementy = []  # (obraz RGBA)
+    if wariant == 0:  # pędzle marki: szeryf na kremie + akcent na pomarańczu
+        for i, l in enumerate(linie):
+            elementy.append(pasek(l, "serif", 128, GRANAT, KREM, 1040, 40 + i, 60, 18))
+        if akcent:
+            elementy.append(pasek(akcent, "serif", 136, KREM, POMARANCZ, 1040, 49, 60, 20))
+    elif wariant == 1:  # wąski krój wersalikami, biały z cieniem, akcent pomarańczowy
+        for l in linie + ([akcent] if akcent else []):
+            f = _dopasuj(l.upper(), "oswald", 1000, 190, 60)
+            b = _bbox(l.upper(), f)
+            e = Image.new("RGBA", (b[2] - b[0] + 40, b[3] - b[1] + 40), (0, 0, 0, 0))
+            d = ImageDraw.Draw(e)
+            kol = POMARANCZ if l == akcent else BIALY
+            d.text((20 - b[0] + 5, 20 - b[1] + 6), l.upper(), font=f, fill=(0, 0, 0, 160))
+            e = e.filter(ImageFilter.GaussianBlur(4))
+            ImageDraw.Draw(e).text((20 - b[0], 20 - b[1]), l.upper(), font=f, fill=kol)
+            elementy.append(e)
+    elif wariant == 2:  # białe etykiety z granatowym tekstem, akcent na pomarańczowej
+        for l in linie + ([akcent] if akcent else []):
+            f = _dopasuj(l, "black", 940, 124, 40)
+            b = _bbox(l, f)
+            w, h = b[2] - b[0] + 60, b[3] - b[1] + 44
+            e = zaokraglony(w, h, POMARANCZ if l == akcent else BIALY, 255, 14)
+            _tekst_srodek(ImageDraw.Draw(e), w / 2, h / 2, l, f, BIALY if l == akcent else GRANAT)
+            elementy.append(e)
+    else:  # duży biały szeryf z cieniem, akcent kursywą w pomarańczu
+        for l in linie + ([akcent] if akcent else []):
+            rodzaj = "serif_i" if l == akcent else "serif"
+            f = _dopasuj(l, rodzaj, 1000, 170 if l == akcent else 150, 50)
+            b = _bbox(l, f)
+            e = Image.new("RGBA", (b[2] - b[0] + 40, b[3] - b[1] + 40), (0, 0, 0, 0))
+            ImageDraw.Draw(e).text((20 - b[0] + 4, 20 - b[1] + 5), l, font=f, fill=(0, 0, 0, 230))
+            e = e.filter(ImageFilter.GaussianBlur(6))
+            ImageDraw.Draw(e).text((20 - b[0], 20 - b[1]), l, font=f, fill=POMARANCZ if l == akcent else BIALY)
+            elementy.append(e)
+    odstep = 6 if wariant in (0, 2) else -6
+    wys = sum(e.height for e in elementy) + odstep * (len(elementy) - 1)
+    y = int(OUT_H * 0.66 - wys / 2)
+    for i, e in enumerate(elementy):
+        if wariant == 0:
+            e = e.rotate(2 if i % 2 else -2, expand=True, resample=Image.BICUBIC)
+        im.alpha_composite(e, (int((OUT_W - e.width) / 2), y))
+        y += e.height + odstep
+    return im.convert("RGB")
+
+
+def podglad(film, okl, cel):
+    """Arkusz kontrolny JPG: okładka + 3 klatki (haczyk, środek, koniec)."""
     from PIL import Image
     D = float(ffprobe(film)["format"]["duration"])
-    czasy = [1.0, D * 0.45, max(1.0, D - PLANSZA_S - 0.6), D - 1.0]
-    klatki = []
-    for i, t in enumerate(czasy):
+    klatki = [Image.open(okl).resize((360, 640))] if okl else []
+    for i, t in enumerate([1.0, D * 0.5, max(1.0, D - 1.0)]):
         p = os.path.join(WORK, f"kl{i}.png")
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", film, "-frames:v", "1",
                         "-vf", "scale=360:640", p], check=True)
         klatki.append(Image.open(p))
-    arkusz = Image.new("RGB", (4 * 370 - 10, 640), "white")
+    arkusz = Image.new("RGB", (len(klatki) * 370 - 10, 640), "white")
     for i, k in enumerate(klatki):
         arkusz.paste(k, (i * 370, 0))
     arkusz.save(cel, quality=85)
@@ -560,18 +1076,22 @@ def wyslij_plik(sciezka, nazwa, folder_id, mime):
     return r2.json()["id"]
 
 
-def zrob_shorta(src, f, plansza, nr, cel):
-    """Wycina fragment, montuje 9:16 z napisami i dokleja planszę."""
+def zrob_shorta(src, f, nr, cel):
+    """Wycina fragment, montuje 9:16 w stylu marki (bez planszy końcowej). Zwraca ścieżkę okładki JPG."""
     seg = os.path.join(WORK, f"seg{nr}.mp4")
-    ass = os.path.join(WORK, f"napisy{nr}.ass")
-    film = os.path.join(WORK, f"film{nr}.mp4")
     wytnij_segment(src, f["start"], f["koniec"], seg)
-    napisy_ass(f["slowa"], f["start"], f["koniec"], ass)
-    zmontuj(seg, ass, film if plansza else cel)
+    D = f["koniec"] - f["start"]
+    warstwy = zaplanuj_warstwy(f, D)
+    baza = zmontuj(seg, warstwy, cel)
     os.remove(seg)
-    if plansza:
-        doklej_plansze(film, plansza, cel)
-        os.remove(film)
+    if baza is None:
+        return None
+    tyt = f.get("okladka") or f.get("haczyk") or {"linie": [f.get("tytul", "")]}
+    wariant = sum(map(ord, f.get("tytul", ""))) % 4
+    sciezka = os.path.join(WORK, f"okladka{nr}.jpg")
+    okladka(baza, tyt, wariant).save(sciezka, quality=90)
+    print(f"[okładka] wariant {wariant}", flush=True)
+    return sciezka
 
 
 # ───────────────────────── Główny przebieg ─────────────────────────
@@ -654,11 +1174,6 @@ def main():
         print("[info] gotowe", flush=True)
         return
     src, dlugosc, segmenty, slowa = przygotuj_zrodlo(ust)
-    try:
-        plansza = przygotuj_plansze(ust, nr_odc)
-    except Exception as e:  # brak planszy nie blokuje Shortów
-        print(f"[ostrzeżenie] plansza: {e}", flush=True)
-        plansza = None
 
     if tryb == "popraw":
         poprawki = json.loads(os.environ.get("POPRAWKI") or "[]")
@@ -670,7 +1185,7 @@ def main():
             ust1 = dict(ust, ile_min=1, ile_max=1)
             dopisek = (f"\n\nTo jest poprawka istniejącego Shorta (był {od:.1f}–{do:.1f} s). Zachowaj ten sam temat "
                        f"i początek w okolicy {od:.1f} s; popraw długość ({ust['dl_min']}–{ust['dl_max']} s) i zakończenie, "
-                       f"tak by domykało wątek. Zwróć dokładnie jeden fragment.")
+                       f"tak by domykało wątek mocną puentą. Dodaj haczyk, okładkę i grafiki. Zwróć dokładnie jeden fragment.")
             prop = wybierz_fragmenty(okno, ust1, dopisek)[0]
             d = dopasuj_do_slow(prop, slowa, int(ust["dl_min"]), int(ust["dl_max"]), dlugosc)
             if not d:
@@ -678,17 +1193,19 @@ def main():
             f = {**prop, "start": d[0], "koniec": d[1], "slowa": d[2]}
             etap(f"Poprawka {nr}/{len(poprawki)}: montaż")
             out = os.path.join(WORK, f"short{nr}.mp4")
-            zrob_shorta(src, f, plansza, nr, out)
+            okl = zrob_shorta(src, f, nr, out)
             podmien_na_dysku(out, p["plik_id"])
-            pod_id = ""
+            pod_id = okl_id = ""
             if ust.get("folder_podglady"):
                 jpg = os.path.join(WORK, f"podglad{nr}.jpg")
-                podglad(out, jpg)
+                podglad(out, okl, jpg)
                 pod_id = wyslij_plik(jpg, f"{p.get('id', nr)} podglad.jpg", ust["folder_podglady"], "image/jpeg")
+                if okl:
+                    okl_id = wyslij_plik(okl, f"{p.get('id', nr)} okladka.jpg", ust["folder_podglady"], "image/jpeg")
             os.remove(out)
             wyniki.append({"id": p.get("id"), "plik_id": p["plik_id"], "od": round(f["start"], 2), "do": round(f["koniec"], 2),
                            "tytul": f.get("tytul", ""), "opis": f.get("opis", ""), "hashtagi": f.get("hashtagi", ""),
-                           "uzasadnienie": f.get("uzasadnienie", ""), "podglad_id": pod_id})
+                           "uzasadnienie": f.get("uzasadnienie", ""), "podglad_id": pod_id, "okladka_id": okl_id})
         etap("Zapisywanie poprawek w arkuszu")
         api("poprawka", shorty=wyniki)
         print("[info] gotowe", flush=True)
@@ -710,13 +1227,20 @@ def main():
     for nr, f in enumerate(fragmenty, 1):
         etap(f"Montaż {nr}/{len(fragmenty)}")
         out = os.path.join(WORK, f"short{nr}.mp4")
-        zrob_shorta(src, f, plansza, nr, out)
+        okl = zrob_shorta(src, f, nr, out)
         etap(f"Wysyłanie na Dysk {nr}/{len(fragmenty)}")
         plik_id = wyslij_na_dysk(out, nazwa_pliku(job, nr, f.get("tytul", "")), ust["folder_shorty"])
+        pod_id = okl_id = ""
+        if ust.get("folder_podglady"):
+            jpg = os.path.join(WORK, f"podglad{nr}.jpg")
+            podglad(out, okl, jpg)
+            pod_id = wyslij_plik(jpg, f"{job}-{nr:02d} podglad.jpg", ust["folder_podglady"], "image/jpeg")
+            if okl:
+                okl_id = wyslij_plik(okl, f"{job}-{nr:02d} okladka.jpg", ust["folder_podglady"], "image/jpeg")
         os.remove(out)
         wyniki.append({"plik_id": plik_id, "od": round(f["start"], 2), "do": round(f["koniec"], 2),
                        "tytul": f.get("tytul", ""), "opis": f.get("opis", ""), "hashtagi": f.get("hashtagi", ""),
-                       "uzasadnienie": f.get("uzasadnienie", "")})
+                       "uzasadnienie": f.get("uzasadnienie", ""), "podglad_id": pod_id, "okladka_id": okl_id})
 
     etap("Zapisywanie w arkuszu")
     api("wynik", shorty=wyniki)
