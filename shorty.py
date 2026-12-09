@@ -179,9 +179,12 @@ Do każdego fragmentu napisz (język: {jezyk}):
     [lewa góra, lewa dół, prawa góra, prawa dół], np. ["Jej marka", "Jej odbiorca", "Twoja marka", "Twój odbiorca"] (po 1–3 słowa);
   • "haslo" – kluczowe hasło lub dla kogo to jest: "etykieta" (mały nagłówek), "tekst" (do 30 znaków), opcjonalnie "akcent";
   • "kontrast" – puenta typu „A ≠ B”: "tekst" (np. „Ten sam przepis”), "akcent" (np. „Ten sam wynik”);
-  • "ilustracja" – obrazowe przedstawienie tego, o czym mowa: marki, firmy, przedmioty, miejsca, ludzie, czynności
-    (np. „logo IKEI, Coca-Coli” → elementy [{{"nazwa": "IKEA", "ikona": "🛋️"}}, {{"nazwa": "Coca-Cola", "ikona": "🥤"}}]):
-    "elementy" (1–3, "nazwa" do 14 znaków, "ikona" = jedno emoji najlepiej oddające rzecz), opcjonalnie "etykieta";
+  • "ilustracja" – rysunek kreską przedstawiający to, o czym mowa (jak slajd z prostym schematem): marki, firmy,
+    przedmioty, miejsca, ludzie, procesy, porównania; "rysunek": 1–2 zdania, co narysować (proste symbole, strzałki,
+    schemat; marki pokazujemy symbolem branży + nazwą, nigdy prawdziwym logotypem), "elementy": podpisy na rysunku
+    (1–3, "nazwa" do 14 znaków, "ikona" = jedno emoji jako zapas), opcjonalnie "etykieta" (nagłówek);
+    np. „logo IKEI, Coca-Coli” → rysunek „dwa znaki firmowe: symbol mebla i symbol butelki, pod nimi nazwy”,
+    elementy [{{"nazwa": "IKEA", "ikona": "🛋️"}}, {{"nazwa": "Coca-Cola", "ikona": "🥤"}}];
     używaj zawsze, gdy w wypowiedzi padają konkretne nazwy lub rzeczy, które da się pokazać;
   każda grafika ma "kotwica": 2–5 kolejnych słów DOSŁOWNIE z transkrypcji, w chwili których grafika ma się pojawić;
   PIERWSZA grafika ma się pojawić między 4. a 9. sekundą Shorta (wybierz do niej pierwszą pasującą myśl, np. hasło
@@ -216,6 +219,7 @@ NARZEDZIE = {
                     "typ": {"type": "string", "enum": ["liczba", "kroki", "porownanie", "haslo", "kontrast", "ilustracja"]},
                     "kotwica": {"type": "string"}, "etykieta": {"type": "string"}, "tekst": {"type": "string"},
                     "akcent": {"type": "string"}, "punkty": {"type": "array", "items": {"type": "string"}},
+                    "rysunek": {"type": "string"},
                     "elementy": {"type": "array", "items": {"type": "object", "properties": {
                         "nazwa": {"type": "string"}, "ikona": {"type": "string"}}, "required": ["nazwa"]}}},
                     "required": ["typ", "kotwica"]}},
@@ -874,6 +878,23 @@ def grafika_warstwy(g, od, nr=0):
         p = pasek(akcent.upper(), "black", 46, KREM, POMARANCZ, 640, 31, 50, 22)
         out.append(warstwa(p, (OUT_W - p.width) / 2, y + 250 - p.height / 2 + 20, od + 0.8, do, "wipe", True))
         return out, do
+    if typ == "ilustracja" and (g.get("rysunek") or "").strip():
+        el = [e.get("nazwa", "").strip() for e in (g.get("elementy") or []) if isinstance(e, dict) and e.get("nazwa")]
+        rys = rysunek_svg(g["rysunek"].strip(), el, etykieta)
+        if rys is not None:
+            rys = rys.resize((800, 569), Image.LANCZOS)
+            w, h = 940, 150 + rys.height if etykieta else 60 + rys.height
+            im = _karta(w, h)
+            d = ImageDraw.Draw(im)
+            if etykieta:
+                _tekst_srodek(d, w / 2, 75, etykieta.upper(), _dopasuj(etykieta.upper(), "bold", 860, 48), POMARANCZ)
+            do = od + 4.0
+            y = 700  # pod twarzą, nad mikrofonem (kadr jak w rolce B)
+            out.append(warstwa(im, (OUT_W - w) / 2, y, od, do, "pop", True))
+            out.append(warstwa(rys, (OUT_W - rys.width) / 2, y + (125 if etykieta else 30), od + 0.25, do, "wipe", True,
+                               wipe_s=1.2))
+            return out, do
+
     if typ == "ilustracja" and g.get("elementy"):
         el = [e for e in g["elementy"] if isinstance(e, dict) and (e.get("nazwa") or "").strip()][:3]
         if not el:
@@ -905,6 +926,88 @@ def grafika_warstwy(g, od, nr=0):
             out.append(warstwa(kafel, x0 + i * (kw + odst), y_k, od + 0.15 + 0.4 * i, do, "pop", True))
         return out, do
     return [], od
+
+
+RYSUNEK_PROMPT = """Narysuj prosty rysunek kreską w SVG do krótkiego pionowego filmu (jak schemat na slajdzie).
+Co narysować: {opis}
+Podpisy na rysunku (dokładnie tak napisane): {podpisy}
+
+Wymagania:
+- <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 640">, tło przezroczyste (bez prostokąta tła);
+- kreska kremowa #FCF6E8, stroke-width 7–10, stroke-linecap i stroke-linejoin "round", fill="none" dla konturów;
+- akcenty pomarańczowe #F0960C (wypełnienia lub kreska), najwyżej dwa kolory;
+- 3–8 prostych, czytelnych elementów: symbole, strzałki, schemat, wykres; duże, wypełniające kadr; marginesy min. 30 px;
+- podpisy: <text> z font-family="Lato" font-weight="900", 44–70 px, kremowe albo pomarańczowe, text-anchor="middle",
+  w całości w kadrze; bez innych napisów;
+- nie rysuj prawdziwych logotypów ani znaków towarowych: markę pokaż prostym symbolem tego, czym się zajmuje,
+  i podpisz nazwą zwykłym tekstem;
+- bez <image>, <foreignObject>, filtrów, skryptów i zewnętrznych odnośników.
+Odpowiedz wyłącznie kodem <svg>…</svg>."""
+
+
+def _cairosvg():
+    try:
+        import cairosvg
+        return cairosvg
+    except ImportError:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "cairosvg"], check=False)
+        try:
+            import cairosvg
+            return cairosvg
+        except ImportError:
+            return None
+
+
+def _fonty_systemowe():
+    """Lato w katalogu czcionek użytkownika, żeby podpisy w SVG miały krój marki."""
+    kat = os.path.expanduser("~/.local/share/fonts")
+    os.makedirs(kat, exist_ok=True)
+    for rodzaj in ("black", "bold"):
+        czcionka(rodzaj, 40)
+        nazwa = os.path.basename(FONTY[rodzaj])
+        cel = os.path.join(kat, nazwa)
+        if not os.path.exists(cel):
+            with open(os.path.join(WORK, "czcionki", nazwa), "rb") as a, open(cel, "wb") as b:
+                b.write(a.read())
+            subprocess.run(["fc-cache", "-f", kat], check=False, capture_output=True)
+
+
+def rysunek_svg(opis, podpisy, etykieta=""):
+    """Rysunek kreską w kolorach marki narysowany przez Claude (SVG → PNG 900×640). None przy błędzie."""
+    from PIL import Image
+    import io
+    cs = _cairosvg()
+    if cs is None:
+        print("[ostrzeżenie] brak cairosvg – rysunek zastąpiony ikonami", flush=True)
+        return None
+    _fonty_systemowe()
+    prompt = RYSUNEK_PROMPT.format(opis=opis + (f" (temat: {etykieta})" if etykieta else ""),
+                                   podpisy=", ".join(f"„{p}”" for p in podpisy) or "brak")
+    for proba in range(2):
+        try:
+            r = requests.post("https://api.anthropic.com/v1/messages", timeout=300, headers={
+                "x-api-key": os.environ["CLAUDE_API_KEY"], "anthropic-version": "2023-06-01",
+                "content-type": "application/json"},
+                data=json.dumps({"model": MODEL_CLAUDE, "max_tokens": 8000,
+                                 "messages": [{"role": "user", "content": prompt}]}))
+            if r.status_code != 200:
+                print(f"[rysunek] Claude {r.status_code}: {r.text[:200]}", flush=True)
+                time.sleep(10)
+                continue
+            tekst = "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
+            m = re.search(r"<svg[\s\S]*?</svg>", tekst)
+            if not m:
+                continue
+            svg = re.sub(r"<(image|foreignObject|script)[\s\S]*?(/>|</\1>)", "", m.group(0))
+            png = cs.svg2png(bytestring=svg.encode("utf-8"), output_width=900, output_height=640)
+            im = Image.open(io.BytesIO(png)).convert("RGBA")
+            if im.getbbox() is None:
+                continue
+            print(f"[rysunek] gotowy: {opis[:60]}", flush=True)
+            return im
+        except Exception as e:
+            print(f"[rysunek] błąd: {e}", flush=True)
+    return None
 
 
 def ikona(znak, rozmiar):
@@ -1129,7 +1232,7 @@ def nalozenia(kl, t, warstwy, twarz):
         rgb, a = x["rgb"], x["a"] * k
         dy = int((1 - k) * 40) if x["anim"] in ("pop", "slide") and t - x["od"] < 0.3 else 0
         if x["anim"] == "wipe":
-            post = min(1.0, (t - x["od"]) / 0.45)
+            post = min(1.0, (t - x["od"]) / x.get("wipe_s", 0.45))
             post = 1 - (1 - post) ** 3
             kol = np.clip((np.arange(rgb.shape[1]) - post * rgb.shape[1]) / -25.0, 0, 1)[None, :, None]
             a = x["a"] * kol * min(1.0, (x["do"] - t) / 0.25)
