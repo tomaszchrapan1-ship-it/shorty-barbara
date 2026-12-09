@@ -160,9 +160,17 @@ Do każdego fragmentu napisz (język: {jezyk}):
 - "opis": 1–3 zdania zachęcające do obejrzenia, naturalnym językiem autorki;
 - "hashtagi": 3–5 hashtagów oddzielonych spacjami;
 - "uzasadnienie": jedno zdanie, dlaczego ten fragment się sprawdzi;
-- "haczyk": tytuł-pytanie albo zaskakująca teza widoczna przez pierwsze 3 sekundy na pasach pędzla
-  (styl: „Dlaczego / cudza metoda / nie daje Ci cudzych” + akcent „efektów?”): "linie" to 1–3 krótkie linie
-  (razem do 6 słów, każda do 20 znaków), "akcent" to 1–2 najważniejsze słowa kończące zdanie (pokazane na pomarańczowym pasku);
+- "haczyk": JEDNO zdanie widoczne przez pierwsze 3 sekundy na pasach pędzla – pytanie albo odważna teza, która budzi ciekawość
+  i na którą fragment odpowiada. Zasady haczyka:
+  • razem 4–8 słów; "linie" (1–3) to kolejne części zdania, a "akcent" to jego zakończenie (1–3 słowa, najmocniejsze słowo,
+    pokazane na pomarańczowym pasku) – linie + akcent czytane razem dają jedno poprawne, naturalne zdanie;
+  • dziel tylko w naturalnych miejscach frazy (nie rozdzielaj przyimka od rzeczownika ani przymiotnika od rzeczownika),
+    każda linia do 18 znaków, bez przecinków i kropek na końcu linii, bez wielokropka;
+  • akcent nie powtarza słów z linii; bez „ale…”, „czyli”, „i”, bez cytowania pierwszego zdania nagrania;
+  • zwracaj się do widza („Ty”, „Twoja”) albo nazwij paradoks; konkret zamiast ogólników;
+  • dobrze: linie ["Dlaczego", "cudza metoda", "nie daje Ci cudzych"], akcent "efektów?";
+    linie ["Czy logo", "naprawdę buduje"], akcent "Twoją markę?"; linie ["Tej rzeczy", "nie rób"], akcent "na początku";
+  • źle: linie ["Logo marki", "osobistej? Rób,", "ale…"], akcent "ale nie licz na cuda" (urwane, powtórzenia, przecinki);
 - "okladka": tytuł na okładkę w stylu miniatur Hannah Fry – krótki, intrygujący, 2–5 słów; "linie" (1–2) i "akcent" (1–2 słowa);
 - "grafiki": 1–3 grafiki ilustrujące treść, tylko tam, gdzie pasują (lepiej mniej niż na siłę). Typy:
   • "liczba" – pada konkretna liczba/kwota/procent: "etykieta" (np. „JEJ WYNIK MIESIĘCZNIE”), "tekst" (np. „47 000 zł”);
@@ -172,7 +180,11 @@ Do każdego fragmentu napisz (język: {jezyk}):
   • "haslo" – kluczowe hasło lub dla kogo to jest: "etykieta" (mały nagłówek), "tekst" (do 30 znaków), opcjonalnie "akcent";
   • "kontrast" – puenta typu „A ≠ B”: "tekst" (np. „Ten sam przepis”), "akcent" (np. „Ten sam wynik”);
   każda grafika ma "kotwica": 2–5 kolejnych słów DOSŁOWNIE z transkrypcji, w chwili których grafika ma się pojawić;
-  grafiki nie wcześniej niż 4 s od początku, nie w ostatnich 4 s, co najmniej 3 s odstępu; teksty krótkie, po polsku, bez emotek.
+  PIERWSZA grafika ma się pojawić między 4. a 9. sekundą Shorta (wybierz do niej pierwszą pasującą myśl, np. hasło
+  lub liczbę), kolejne co 5–10 s; nie w ostatnich 4 s; co najmniej 2 s odstępu; teksty krótkie, po polsku, bez emotek;
+- "zblizenia": 2–5 kluczowych słów lub krótkich fraz, na których kamera robi szybkie zbliżenie na twarz (jak u Hannah Fry):
+  puenta, zaskakujące słowo, liczba, mocne stwierdzenie, zmiana tonu; każde to "kotwica": 1–4 kolejne słowa DOSŁOWNIE
+  z transkrypcji; rozłożone w całym fragmencie, nie częściej niż co 4 s.
 
 Wynik zapisz WYŁĄCZNIE wywołując narzędzie zapisz_shorty (bez odpowiedzi tekstowej).
 
@@ -200,8 +212,11 @@ NARZEDZIE = {
                     "typ": {"type": "string", "enum": ["liczba", "kroki", "porownanie", "haslo", "kontrast"]},
                     "kotwica": {"type": "string"}, "etykieta": {"type": "string"}, "tekst": {"type": "string"},
                     "akcent": {"type": "string"}, "punkty": {"type": "array", "items": {"type": "string"}}},
-                    "required": ["typ", "kotwica"]}}},
-            "required": ["start", "end", "tytul", "opis", "hashtagi", "uzasadnienie", "haczyk", "okladka", "grafiki"]}}},
+                    "required": ["typ", "kotwica"]}},
+                "zblizenia": {"type": "array", "items": {"type": "object", "properties": {
+                    "kotwica": {"type": "string"}}, "required": ["kotwica"]}}},
+            "required": ["start", "end", "tytul", "opis", "hashtagi", "uzasadnienie", "haczyk", "okladka", "grafiki",
+                         "zblizenia"]}}},
         "required": ["shorty"]}}
 
 
@@ -363,7 +378,7 @@ def _sciezka_twarzy(probki, n, indeks, zastepcza):
     return np.interp(np.arange(n), [p[0] for p in pk], [p[1] for p in pk])
 
 
-def zmontuj(segment, warstwy, cel):
+def zmontuj(segment, warstwy, cel, zblizenia=()):
     """Kadr 9:16 za twarzą + warstwy stylu (haczyk, grafiki, napisy). Zwraca czystą klatkę na okładkę (BGR)."""
     import cv2
     import numpy as np
@@ -407,6 +422,14 @@ def zmontuj(segment, warstwy, cel):
         twarz = ((fx[j] - l) * skala, (fy[j] - gora) * skala, fh[j] * skala)
         if i == i_okl:
             baza_okl = klatka.copy()
+        z = _zoom(zblizenia, i / fps)
+        if z > 1.001:  # zbliżenie z twarzą w górnej części kadru
+            cw, ch = OUT_W / z, OUT_H / z
+            x0 = min(max(twarz[0] - cw / 2, 0), OUT_W - cw)
+            y0 = min(max(twarz[1] - ch * 0.38, 0), OUT_H - ch)
+            klatka = cv2.resize(klatka[int(y0):int(y0 + ch), int(x0):int(x0 + cw)], (OUT_W, OUT_H),
+                                interpolation=cv2.INTER_LINEAR)
+            twarz = ((twarz[0] - x0) * z, (twarz[1] - y0) * z, twarz[2] * z)
         ff.stdin.write(nalozenia(klatka, i / fps, warstwy, twarz).tobytes())
         i += 1
     cap.release()
@@ -439,8 +462,8 @@ BIALY = (255, 255, 255)
 
 HOOK_S = 3.0          # jak długo widać tytuł-haczyk na początku
 NAPISY_Y = 1300       # środek etykiety z napisem (ok. 68% wysokości, jak w rolkach referencyjnych)
-NAPIS_ROZMIAR = 58
-NAPIS_MAX_ZN = 40     # maks. znaków we frazie (2 linie)
+NAPIS_ROZMIAR = 116
+NAPIS_MAX_ZN = 24     # maks. znaków we frazie (2 linie)
 
 ASSETY = {  # pliki z folderu „3 Branding”
     "logo": "1l62_tRiknL23yUalWVDZafp1Uc4e9q_1",
@@ -616,8 +639,9 @@ def warstwa(img, x, y, od, do, anim="fade", zaslania=False, **dod):
 def haczyk_warstwy(haczyk, D):
     """Tytuł-pytanie na pasach pędzla na przyciemnionym obrazie (pierwsze ~3 s)."""
     from PIL import Image
-    linie = [l.strip() for l in (haczyk or {}).get("linie", []) if l and l.strip()][:3]
-    akcent = ((haczyk or {}).get("akcent") or "").strip()
+    linie = [re.sub(r"[\s,;:…]+$|\.\.\.$", "", l.strip()).strip() for l in (haczyk or {}).get("linie", []) if l and l.strip()][:3]
+    linie = [l for l in linie if l]
+    akcent = re.sub(r"…|\.\.\.", "", ((haczyk or {}).get("akcent") or "")).strip()
     if not linie and not akcent:
         return []
     koniec = min(HOOK_S, max(1.5, D - 1))
@@ -661,7 +685,7 @@ def frazy(slowa, start, koniec):
             grupy.append(g)
             g = []
         g.append(w)
-        if re.search(r"[.!?…]$", w["w"]) or (re.search(r"[,:;]$", w["w"]) and dl > 18):
+        if re.search(r"[.!?…]$", w["w"]) or (re.search(r"[,:;]$", w["w"]) and dl > 10):
             grupy.append(g)
             g = []
     if g:
@@ -680,21 +704,21 @@ def napis_warstwa(tekst, od, do):
     """Biały pogrubiony tekst na granatowej zaokrąglonej etykiecie."""
     from PIL import Image, ImageDraw
     f = czcionka("black", NAPIS_ROZMIAR)
-    linie = _zawin(tekst, f, 860)
-    if len(linie) > 2:  # bardzo długie słowa – zmniejsz
-        f = czcionka("black", NAPIS_ROZMIAR - 10)
-        linie = _zawin(tekst, f, 900)[:3]
+    linie = _zawin(tekst, f, 960)
+    if len(linie) > 2 or any(_szer(l, f) > 1000 for l in linie):  # bardzo długie słowa – zmniejsz
+        f = _dopasuj(max(tekst.split(), key=len), "black", 980, NAPIS_ROZMIAR - 16, 60)
+        linie = _zawin(tekst, f, 1000)[:3]
     if len(linie) == 2:  # wyrównaj linie (jak w rolkach: „zarabiania miesięcznie / właśnie takich pieniędzy”)
         slowa_ = tekst.split()
         najlepszy = min(range(1, len(slowa_)), key=lambda k: abs(_szer(" ".join(slowa_[:k]), f) - _szer(" ".join(slowa_[k:]), f)))
         linie = [" ".join(slowa_[:najlepszy]), " ".join(slowa_[najlepszy:])]
     lh = int(f.size * 1.18)
-    w = max(_szer(l, f) for l in linie) + 56
-    h = lh * len(linie) + 30
-    im = zaokraglony(w, h, GRANAT, 238, 22)
+    w = max(_szer(l, f) for l in linie) + 80
+    h = lh * len(linie) + 44
+    im = zaokraglony(w, h, GRANAT, 238, 34)
     d = ImageDraw.Draw(im)
     for i, l in enumerate(linie):
-        _tekst_srodek(d, w / 2, 15 + lh * i + lh / 2, l, f, BIALY)
+        _tekst_srodek(d, w / 2, 22 + lh * i + lh / 2, l, f, BIALY)
     return warstwa(im, (OUT_W - w) / 2, NAPISY_Y - h / 2, od, do, "napis")
 
 
@@ -871,7 +895,7 @@ def zaplanuj_warstwy(f, D):
         if t is None:
             print(f"[grafika] pominięta (nie znaleziono cytatu): {g.get('kotwica')}", flush=True)
             continue
-        od = max(t - f["start"] - 0.15, zajete[-1][1] + 0.8 if zajete else 0, HOOK_S + 0.4)
+        od = max(t - f["start"] - 0.15, zajete[-1][1] + 0.6 if zajete else 0, HOOK_S + 0.3)
         if od > D - 3.0:
             print(f"[grafika] pominięta (za blisko końca): {g.get('typ')}", flush=True)
             continue
@@ -889,6 +913,36 @@ def zaplanuj_warstwy(f, D):
     for od, do, tekst in frazy(f["slowa"], f["start"], f["koniec"]):
         warstwy.append(napis_warstwa(tekst, od, min(do, D)))
     return warstwy
+
+
+def zaplanuj_zblizenia(f, D):
+    """Szybkie zbliżenia na twarz przy kluczowych słowach: lista (od, do, poziom) względem początku Shorta."""
+    out = []
+    for i, z in enumerate(f.get("zblizenia") or []):
+        k = (z.get("kotwica") if isinstance(z, dict) else str(z)) or ""
+        t = czas_kotwicy(k, f["slowa"])
+        if t is None:
+            continue
+        od = t - f["start"] - 0.05
+        # koniec: ostatnie słowo frazy + chwila, 1,2–3 s
+        n = len(k.split())
+        idx = next((j for j, w in enumerate(f["slowa"]) if w["s"] == t), None)
+        kon = f["slowa"][min(len(f["slowa"]) - 1, idx + n - 1)]["e"] - f["start"] if idx is not None else od + 1.5
+        do = min(max(kon + 0.6, od + 1.2), od + 3.0, D - 0.2)
+        if od < 0.3 or do - od < 0.8 or (out and od < out[-1][1] + 1.5):
+            continue
+        out.append((od, do, 1.22 if i % 2 == 0 else 1.14))
+        print(f"[zbliżenie] {od:.1f}–{do:.1f} s ×{out[-1][2]}: {k}", flush=True)
+    return out
+
+
+def _zoom(zblizenia, t):
+    for od, do, poz in zblizenia:
+        if od <= t < do:
+            k = min(1.0, (t - od) / 0.12, (do - t) / 0.12)
+            k = k * k * (3 - 2 * k)
+            return 1 + (poz - 1) * k
+    return 1.0
 
 
 def _przygotuj(warstwy):
@@ -1082,7 +1136,7 @@ def zrob_shorta(src, f, nr, cel):
     wytnij_segment(src, f["start"], f["koniec"], seg)
     D = f["koniec"] - f["start"]
     warstwy = zaplanuj_warstwy(f, D)
-    baza = zmontuj(seg, warstwy, cel)
+    baza = zmontuj(seg, warstwy, cel, zaplanuj_zblizenia(f, D))
     os.remove(seg)
     if baza is None:
         return None
@@ -1185,7 +1239,7 @@ def main():
             ust1 = dict(ust, ile_min=1, ile_max=1)
             dopisek = (f"\n\nTo jest poprawka istniejącego Shorta (był {od:.1f}–{do:.1f} s). Zachowaj ten sam temat "
                        f"i początek w okolicy {od:.1f} s; popraw długość ({ust['dl_min']}–{ust['dl_max']} s) i zakończenie, "
-                       f"tak by domykało wątek mocną puentą. Dodaj haczyk, okładkę i grafiki. Zwróć dokładnie jeden fragment.")
+                       f"tak by domykało wątek mocną puentą. Dodaj haczyk, okładkę, grafiki i zbliżenia. Zwróć dokładnie jeden fragment.")
             prop = wybierz_fragmenty(okno, ust1, dopisek)[0]
             d = dopasuj_do_slow(prop, slowa, int(ust["dl_min"]), int(ust["dl_max"]), dlugosc)
             if not d:
