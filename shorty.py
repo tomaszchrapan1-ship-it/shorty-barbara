@@ -174,7 +174,8 @@ Do każdego fragmentu napisz (język: {jezyk}):
     linie ["Czy logo", "naprawdę buduje"], akcent "Twoją markę?"; linie ["Tej rzeczy", "nie rób"], akcent "na początku";
   • źle: linie ["Logo marki", "osobistej? Rób,", "ale…"], akcent "ale nie licz na cuda" (urwane, powtórzenia, przecinki);
 - "okladka": tytuł na okładkę w stylu miniatur Hannah Fry – krótki, intrygujący, 2–5 słów; "linie" (1–2) i "akcent" (1–2 słowa);
-- "grafiki": 1–3 grafiki ilustrujące treść, tylko tam, gdzie pasują (lepiej mniej niż na siłę). Typy:
+- "grafiki": 3–5 grafik w całym fragmencie; co najmniej 2 z nich to "ilustracja" (rysunki kreską – główny styl
+  grafik), do tego postać Chico przy emocjach i inne typy tam, gdzie pasują. Typy:
   • "liczba" – pada konkretna liczba/kwota/procent: "etykieta" (np. „JEJ WYNIK MIESIĘCZNIE”), "tekst" (np. „47 000 zł”);
   • "kroki" – wyliczenie etapów: "etykieta", "punkty" (2–4 elementy po 1–2 słowa), opcjonalnie "akcent" (wynik, np. „70 000?”);
   • "porownanie" – zestawienie dwóch rzeczy (na cały ekran): "etykieta" (np. „TA SAMA METODA”), "punkty" dokładnie 4:
@@ -188,6 +189,9 @@ Do każdego fragmentu napisz (język: {jezyk}):
     np. „logo IKEI, Coca-Coli” → rysunek „dwa znaki firmowe: symbol mebla i symbol butelki, pod nimi nazwy”,
     elementy [{{"nazwa": "IKEA", "ikona": "🛋️"}}, {{"nazwa": "Coca-Cola", "ikona": "🥤"}}];
     używaj zawsze, gdy w wypowiedzi padają konkretne nazwy lub rzeczy, które da się pokazać;
+  • "chico" – maskotka kanału reaguje na emocję w wypowiedzi: "emocja" (jedna z: strach, lek, zaskoczenie, radosc,
+    podskok, ucieczka, smutek, zlosc, zamyslenie, pewnosc), "tekst" – krótki dymek (do 22 znaków, np. „Serio?!”);
+  • "mozg" – gdy mowa o myśleniu, psychologii, pamięci, decyzjach, emocjach w głowie: "etykieta", "tekst" (do 30 znaków);
   każda grafika ma "kotwica": 2–5 kolejnych słów DOSŁOWNIE z transkrypcji, w chwili których grafika ma się pojawić;
   PIERWSZA grafika ma się pojawić między 4. a 9. sekundą Shorta (wybierz do niej pierwszą pasującą myśl, np. hasło
   lub liczbę), kolejne co 5–10 s; nie w ostatnich 4 s; co najmniej 2 s odstępu; teksty krótkie, po polsku, bez emotek;
@@ -218,10 +222,10 @@ NARZEDZIE = {
                 "hashtagi": {"type": "string"}, "uzasadnienie": {"type": "string"},
                 "haczyk": TYTUL_SCHEMAT, "okladka": TYTUL_SCHEMAT,
                 "grafiki": {"type": "array", "items": {"type": "object", "properties": {
-                    "typ": {"type": "string", "enum": ["liczba", "kroki", "porownanie", "haslo", "kontrast", "ilustracja"]},
+                    "typ": {"type": "string", "enum": ["liczba", "kroki", "porownanie", "haslo", "kontrast", "ilustracja", "chico", "mozg"]},
                     "kotwica": {"type": "string"}, "etykieta": {"type": "string"}, "tekst": {"type": "string"},
                     "akcent": {"type": "string"}, "punkty": {"type": "array", "items": {"type": "string"}},
-                    "rysunek": {"type": "string"},
+                    "rysunek": {"type": "string"}, "emocja": {"type": "string"},
                     "elementy": {"type": "array", "items": {"type": "object", "properties": {
                         "nazwa": {"type": "string"}, "ikona": {"type": "string"}}, "required": ["nazwa"]}}},
                     "required": ["typ", "kotwica"]}},
@@ -480,7 +484,13 @@ def zmontuj(segment, warstwy, cel, zblizenia=(), zamrozenie=0.0):
     pionowe = W * 16 < H * 9
     szer_kadru = W if pionowe else (int(H * 9 / 16) // 2 * 2)
     wys_kadru = int(W * 16 / 9) // 2 * 2 if pionowe else H
-    lewe = trasa_kamery(probki, n, W, szer_kadru) if not pionowe else None
+    if not pionowe:  # kamera stoi: jeden kadr ustawiony na medianę położenia twarzy w całym fragmencie
+        import numpy as np
+        xs = [p[1] for p in probki if p[1] is not None]
+        srodek = float(np.median(xs)) if xs else W / 2
+        lewe = [int(min(max(srodek - szer_kadru / 2, 0), W - szer_kadru))] * max(1, n)
+    else:
+        lewe = None
     gora = (H - wys_kadru) // 2 if pionowe else 0
     skala = OUT_W / szer_kadru
     fx = _sciezka_twarzy(probki, n, 1, W / 2)
@@ -568,7 +578,20 @@ ASSETY = {  # pliki z folderu „3 Branding”
     "logo": "1l62_tRiknL23yUalWVDZafp1Uc4e9q_1",
     "tlo_turkus": "1hg2tcxv87BdeJQR9RmmVMxQ2FTkiKJKp",
     "tlo_bez": "1DdjWo3EUcSQXgrRjh-x9VRtPR5XHsEt8",
+    "lupa": "1oNqL_9BJfG9Jp_XOxr__VM4_IWNYZUOq",
+    "mozg": "1Ckz9XgjlTXucHqr12LZkz20HyP2An_TV",
+    "chico_strach": "1ZbzP6gD9oNcSy_DJXwaDUByMOrNRj4mT",
+    "chico_lek": "1b7XtNBfBmTHmcKmwOLv_xe-o88M6LotW",
+    "chico_zaskoczenie": "1GA8du4bjaC7C0wXdAS3r5KB8lFCGa_-P",
+    "chico_radosc": "1FLA2Mg9a5gxLdQSEhGgUDvdW1-aiNoMZ",
+    "chico_podskok": "1M5jm7XQ3bQzB1g3ga_L3K0zkY3-ypvmr",
+    "chico_ucieczka": "1BGB665CI1JVbs0p9OErjZ0Nhcwre2nln",
+    "chico_smutek": "1H0TJmwPQqZG4yUSsFvKn9Wvtb-aiW3tq",
+    "chico_zlosc": "1WMVu0fTYQTOxckruwSu3SpUrFTgsHfIK",
+    "chico_zamyslenie": "1rLs3I5ZqdynhoDKIN59ZOPDF3bVW-khq",
+    "chico_pewnosc": "19GkK_bjQpqPnjJmzrQHmrAhwZVJ-NMv2",
 }
+EMOCJE_CHICO = ["strach", "lek", "zaskoczenie", "radosc", "podskok", "ucieczka", "smutek", "zlosc", "zamyslenie", "pewnosc"]
 FONTY = {
     "serif": "dmserifdisplay/DMSerifDisplay-Regular.ttf",
     "serif_i": "dmserifdisplay/DMSerifDisplay-Italic.ttf",
@@ -772,6 +795,13 @@ def haczyk_warstwy(haczyk, D):
         p = pasek(akcent, "serif", 84, KREM, POMARANCZ, 860, 5).rotate(2, expand=True, resample=Image.BICUBIC)
         out.append(warstwa(p, (OUT_W - p.width) / 2 + 30, y_ak, 0.55 if obrazy else 0.0, koniec, "wipe", True,
                            ciemno=not obrazy))
+    lupa = asset("lupa")
+    if lupa and out:  # lupa serii „pod lupą” przy tytule, jak na miniaturach
+        lp = lupa.resize((150, int(150 * lupa.height / lupa.width)), Image.LANCZOS).rotate(-28, expand=True,
+                                                                                        resample=Image.BICUBIC)
+        x_b = out[0]["x"] + out[0]["img"].width  # nad prawym górnym rogiem tytułu
+        out.append(warstwa(lp, min(OUT_W - lp.width - 10, x_b - lp.width // 2), out[0]["y"] - lp.height + 50,
+                           0.3, koniec, "pop", True))
     return out
 
 
@@ -805,11 +835,8 @@ def napis_warstwy(slowa, od, do, start):
     from PIL import ImageDraw
     wyrazy = [re.sub(r"[.,;:…]+$", "", w["w"]) or w["w"] for w in slowa]
     tekst = " ".join(wyrazy)
-    f = czcionka("black", NAPIS_ROZMIAR)
+    f = czcionka("black", NAPIS_ROZMIAR)  # zawsze ta sama wielkość czcionki
     linie = _zawin(tekst, f, 960)
-    if len(linie) > 2 or any(_szer(l, f) > 1000 for l in linie):  # bardzo długie słowa – zmniejsz
-        f = _dopasuj(max(wyrazy, key=len), "black", 980, NAPIS_ROZMIAR - 16, 60)
-        linie = _zawin(tekst, f, 1000)[:3]
     if len(linie) == 2 and len(wyrazy) > 1:  # wyrównaj długość linii
         k = min(range(1, len(wyrazy)), key=lambda k: abs(_szer(" ".join(wyrazy[:k]), f) - _szer(" ".join(wyrazy[k:]), f)))
         podzial = [wyrazy[:k], wyrazy[k:]]
@@ -989,20 +1016,67 @@ def grafika_warstwy(g, od, nr=0):
         return out, do
     if typ == "ilustracja" and (g.get("rysunek") or "").strip():
         el = [e.get("nazwa", "").strip() for e in (g.get("elementy") or []) if isinstance(e, dict) and e.get("nazwa")]
-        rys = rysunek_svg(g["rysunek"].strip(), el, etykieta)
-        if rys is not None:
-            rys = rys.resize((800, 569), Image.LANCZOS)
+        klatki = rysunek_svg(g["rysunek"].strip(), el, etykieta)
+        if klatki:
+            klatki = [k.resize((800, 569), Image.LANCZOS) for k in klatki]
+            rys = klatki[-1]
             w, h = 940, 150 + rys.height if etykieta else 60 + rys.height
             im = _karta(w, h)
             d = ImageDraw.Draw(im)
             if etykieta:
                 _tekst_srodek(d, w / 2, 75, etykieta.upper(), _dopasuj(etykieta.upper(), "bold", 860, 48), POMARANCZ)
-            do = od + 4.0
+            do = od + max(4.0, 0.25 + 0.22 * len(klatki) + 1.8)
             y = 700  # pod twarzą, nad mikrofonem (kadr jak w rolce B)
             out.append(warstwa(im, (OUT_W - w) / 2, y, od, do, "pop", True))
-            out.append(warstwa(rys, (OUT_W - rys.width) / 2, y + (125 if etykieta else 30), od + 0.25, do, "wipe", True,
-                               wipe_s=1.2))
+            x = warstwa(rys, (OUT_W - rys.width) / 2, y + (125 if etykieta else 30), od + 0.25, do, "rysuj", True)
+            x["klatki_img"] = klatki  # rysunek powstaje element po elemencie (jak tablica w Study4Memory)
+            out.append(x)
             return out, do
+
+    if typ == "chico":
+        em = re.sub(r"[^a-z]", "", (g.get("emocja") or "").lower().replace("ę", "e").replace("ó", "o")
+                    .replace("ł", "l").replace("ś", "s").replace("ą", "a"))
+        em = next((e for e in EMOCJE_CHICO if em.startswith(e[:4])), "zaskoczenie")
+        ch = asset("chico_" + em)
+        if ch is None:
+            return [], od
+        ch = ch.resize((int(420 * ch.width / ch.height), 420), Image.LANCZOS)
+        do = od + 2.8
+        y = 860
+        out.append(warstwa(ch, 40, y, od, do, "skok", True))
+        if tekst:
+            fb = _dopasuj(tekst, "black", 520, 64, 36)
+            b = _bbox(tekst, fb)
+            bw, bh = b[2] - b[0] + 70, b[3] - b[1] + 56
+            dym = Image.new("RGBA", (bw + 40, bh + 10), (0, 0, 0, 0))
+            dd = ImageDraw.Draw(dym)
+            dd.rounded_rectangle((40, 0, bw + 39, bh - 1), 30, fill=KREM + (255,), outline=POMARANCZ + (255,), width=5)
+            dd.polygon([(44, bh * 0.45), (0, bh * 0.75), (48, bh * 0.68)], fill=KREM + (255,))
+            _tekst_srodek(dd, 40 + bw / 2, bh / 2, tekst, fb, GRANAT)
+            out.append(warstwa(dym, 40 + ch.width - 30, y + 30, od + 0.25, do, "pop", True))
+        return out, do
+
+    if typ == "mozg":
+        mz = asset("mozg")
+        if mz is None:
+            return [], od
+        mz = mz.resize((640, int(640 * mz.height / mz.width)), Image.LANCZOS)
+        w = 900
+        h = mz.height + (90 if etykieta else 30) + (110 if tekst else 30)
+        im = _karta(w, h)
+        d = ImageDraw.Draw(im)
+        y0 = 30
+        if etykieta:
+            _tekst_srodek(d, w / 2, 55, etykieta.upper(), _dopasuj(etykieta.upper(), "bold", 820, 46), POMARANCZ)
+            y0 = 95
+        do = od + 3.2
+        y = 760
+        out.append(warstwa(im, (OUT_W - w) / 2, y, od, do, "pop", True))
+        out.append(warstwa(mz, (OUT_W - mz.width) / 2, y + y0, od + 0.2, do, "pop", True))
+        if tekst:
+            p = pasek(tekst, "serif", 60, KREM, POMARANCZ, 860, 41)
+            out.append(warstwa(p, (OUT_W - p.width) / 2, y + y0 + mz.height - 10, od + 0.6, do, "wipe", True))
+        return out, do
 
     if typ == "ilustracja" and g.get("elementy"):
         el = [e for e in g["elementy"] if isinstance(e, dict) and (e.get("nazwa") or "").strip()][:3]
@@ -1052,6 +1126,34 @@ Wymagania:
   i podpisz nazwą zwykłym tekstem;
 - bez <image>, <foreignObject>, filtrów, skryptów i zewnętrznych odnośników.
 Odpowiedz wyłącznie kodem <svg>…</svg>."""
+
+
+def svg_etapy(svg, maks=14):
+    """Kolejne wersje rysunku: elementy dochodzą po kolei (efekt rysowania). Ostatnia = pełny rysunek."""
+    import xml.etree.ElementTree as ET
+    try:
+        ET.register_namespace("", "http://www.w3.org/2000/svg")
+        root = ET.fromstring(svg)
+    except ET.ParseError:
+        return [svg]
+    rodzic = root
+    dzieci = [c for c in rodzic if not c.tag.endswith(("defs", "style", "title", "desc"))]
+    while len(dzieci) == 1 and dzieci[0].tag.endswith("g") and len(list(dzieci[0])) > 1:
+        rodzic = dzieci[0]
+        dzieci = [c for c in rodzic if not c.tag.endswith(("defs", "style", "title", "desc"))]
+    n = len(dzieci)
+    if n <= 1:
+        return [svg]
+    progi = sorted(set(max(1, round(n * (k + 1) / min(n, maks))) for k in range(min(n, maks))))
+    out = []
+    for p in progi:
+        for i, c in enumerate(dzieci):
+            if i < p:
+                c.attrib.pop("visibility", None)
+            else:
+                c.set("visibility", "hidden")
+        out.append(ET.tostring(root, encoding="unicode"))
+    return out
 
 
 def _cairosvg():
@@ -1108,12 +1210,14 @@ def rysunek_svg(opis, podpisy, etykieta=""):
             if not m:
                 continue
             svg = re.sub(r"<(image|foreignObject|script)[\s\S]*?(/>|</\1>)", "", m.group(0))
-            png = cs.svg2png(bytestring=svg.encode("utf-8"), output_width=900, output_height=640)
-            im = Image.open(io.BytesIO(png)).convert("RGBA")
-            if im.getbbox() is None:
+            klatki = []
+            for czesc in svg_etapy(svg):
+                png = cs.svg2png(bytestring=czesc.encode("utf-8"), output_width=900, output_height=640)
+                klatki.append(Image.open(io.BytesIO(png)).convert("RGBA"))
+            if not klatki or klatki[-1].getbbox() is None:
                 continue
-            print(f"[rysunek] gotowy: {opis[:60]}", flush=True)
-            return im
+            print(f"[rysunek] gotowy ({len(klatki)} etapów): {opis[:60]}", flush=True)
+            return klatki
         except Exception as e:
             print(f"[rysunek] błąd: {e}", flush=True)
     return None
@@ -1291,6 +1395,11 @@ def _przygotuj(warstwy):
             a = np.asarray(x["img"], dtype=np.float32)
             x["rgb"] = a[..., [2, 1, 0]].copy()  # BGR jak w OpenCV
             x["a"] = a[..., 3:4] / 255.0
+        if x.get("klatki_img"):
+            x["klatki"] = []
+            for k in x.pop("klatki_img"):
+                b = np.asarray(k, dtype=np.float32)
+                x["klatki"].append((b[..., [2, 1, 0]].copy(), b[..., 3:4] / 255.0))
     return warstwy
 
 
@@ -1334,7 +1443,14 @@ def nalozenia(kl, t, warstwy, twarz):
             obsz[:] = obsz * (1 - pierscien * k) + np.array(POMARANCZ[::-1], np.float32) * pierscien * k
             continue
         rgb, a = x["rgb"], x["a"] * k
+        if x.get("klatki"):  # rysowanie: ok. 0,22 s na etap
+            ki = min(len(x["klatki"]) - 1, int((t - x["od"]) / 0.22))
+            rgb, a = x["klatki"][ki][0], x["klatki"][ki][1] * k
         dy = int((1 - k) * 40) if x["anim"] in ("pop", "slide") and t - x["od"] < 0.3 else 0
+        if x["anim"] == "skok":  # Chico podskakuje przy wejściu
+            import math
+            dt = t - x["od"]
+            dy = int(-abs(math.sin(dt * 7)) * 45 * max(0.0, 1 - dt / 1.2)) + (int((1 - k) * 60) if dt < 0.3 else 0)
         if x["anim"] == "wipe":
             post = min(1.0, (t - x["od"]) / x.get("wipe_s", 0.45))
             post = 1 - (1 - post) ** 3
