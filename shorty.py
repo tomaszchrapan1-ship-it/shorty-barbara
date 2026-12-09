@@ -608,6 +608,40 @@ def przygotuj_zrodlo(ust):
     return src, dlugosc, segmenty, slowa
 
 
+def tryb_klatki(ust):
+    """Arkusze kontrolne (24 klatki) z filmów o ID z POPRAWKI (po przecinku) – do analizy wzorców."""
+    from PIL import Image, ImageDraw
+    ids = [x.strip() for x in (os.environ.get("POPRAWKI") or "").split(",") if x.strip()]
+    for fid in ids:
+        src = os.path.join(WORK, f"ref_{fid}.mp4")
+        pobierz_z_dysku(fid, src)
+        info = ffprobe(src)
+        D = float(info["format"]["duration"])
+        v = next(st for st in info["streams"] if st["codec_type"] == "video")
+        w, h = int(v["width"]), int(v["height"])
+        rot = str((v.get("tags") or {}).get("rotate", "0"))
+        if rot in ("90", "270") or any(abs(int(sd.get("rotation", 0))) == 90 for sd in v.get("side_data_list", []) if isinstance(sd, dict)):
+            w, h = h, w
+        print(f"[info] {fid}: {w}x{h}, {v.get('r_frame_rate')} fps, {D:.1f} s", flush=True)
+        n, kol, tw = 24, 6, 240
+        th = int(tw * h / w)
+        arkusz = Image.new("RGB", (kol * tw, ((n + kol - 1) // kol) * (th + 24)), "white")
+        d = ImageDraw.Draw(arkusz)
+        for i in range(n):
+            t = D * (i + 0.5) / n
+            p = os.path.join(WORK, f"k{i}.png")
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", src, "-frames:v", "1",
+                            "-vf", f"scale={tw}:{th}", p], check=True)
+            x, y = (i % kol) * tw, (i // kol) * (th + 24)
+            arkusz.paste(Image.open(p), (x, y))
+            d.text((x + 6, y + th + 4), f"{t:5.1f} s", fill=(0, 0, 0))
+        jpg = os.path.join(WORK, f"ref_{fid}.jpg")
+        arkusz.save(jpg, quality=82)
+        if ust.get("folder_podglady"):
+            wyslij_plik(jpg, f"ref {fid} klatki {w}x{h} {D:.0f}s.jpg", ust["folder_podglady"], "image/jpeg")
+        os.remove(src)
+
+
 def main():
     job = os.environ["JOB_ID"]
     tryb = os.environ.get("TRYB") or "pelny"
@@ -615,6 +649,10 @@ def main():
 
     etap("Pobieranie ustawień")
     ust = api("token")["ustawienia"]
+    if tryb == "klatki":
+        tryb_klatki(ust)
+        print("[info] gotowe", flush=True)
+        return
     src, dlugosc, segmenty, slowa = przygotuj_zrodlo(ust)
     try:
         plansza = przygotuj_plansze(ust, nr_odc)
