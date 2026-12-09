@@ -11,6 +11,21 @@ on:
         description: ID zadania z arkusza
         required: true
         type: string
+      tryb:
+        description: pelny albo popraw
+        required: false
+        type: string
+        default: pelny
+      poprawki:
+        description: lista Shortów do poprawy (JSON)
+        required: false
+        type: string
+        default: ""
+      nr_odcinka:
+        description: numer odcinka na planszy
+        required: false
+        type: string
+        default: ""
 
 run-name: Shorty ${{ inputs.job_id }}
 
@@ -25,6 +40,9 @@ jobs:
     env:
       FILE_ID: ${{ inputs.file_id }}
       JOB_ID: ${{ inputs.job_id }}
+      TRYB: ${{ inputs.tryb }}
+      POPRAWKI: ${{ inputs.poprawki }}
+      NR_ODCINKA: ${{ inputs.nr_odcinka }}
       WEBAPP_URL: ${{ secrets.WEBAPP_URL }}
       SHORTY_SECRET: ${{ secrets.SHORTY_SECRET }}
       CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}
