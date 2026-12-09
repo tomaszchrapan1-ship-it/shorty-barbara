@@ -306,7 +306,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Napis,Montserrat Black,140,&H00FFFFFF,&H00FFFFFF,&H00201C00,&H99201C00,-1,0,0,0,100,100,1,0,1,9,4,2,50,50,500,1
+Style: Napis,Montserrat Black,140,&H00FFFFFF,&H00FFFFFF,&H00201C00,&H99201C00,-1,0,0,0,100,100,1,0,1,9,4,2,50,50,820,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
