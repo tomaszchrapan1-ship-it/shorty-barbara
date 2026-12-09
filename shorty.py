@@ -179,12 +179,16 @@ Do każdego fragmentu napisz (język: {jezyk}):
     [lewa góra, lewa dół, prawa góra, prawa dół], np. ["Jej marka", "Jej odbiorca", "Twoja marka", "Twój odbiorca"] (po 1–3 słowa);
   • "haslo" – kluczowe hasło lub dla kogo to jest: "etykieta" (mały nagłówek), "tekst" (do 30 znaków), opcjonalnie "akcent";
   • "kontrast" – puenta typu „A ≠ B”: "tekst" (np. „Ten sam przepis”), "akcent" (np. „Ten sam wynik”);
+  • "ilustracja" – obrazowe przedstawienie tego, o czym mowa: marki, firmy, przedmioty, miejsca, ludzie, czynności
+    (np. „logo IKEI, Coca-Coli” → elementy [{"nazwa": "IKEA", "ikona": "🛋️"}, {"nazwa": "Coca-Cola", "ikona": "🥤"}]):
+    "elementy" (1–3, "nazwa" do 14 znaków, "ikona" = jedno emoji najlepiej oddające rzecz), opcjonalnie "etykieta";
+    używaj zawsze, gdy w wypowiedzi padają konkretne nazwy lub rzeczy, które da się pokazać;
   każda grafika ma "kotwica": 2–5 kolejnych słów DOSŁOWNIE z transkrypcji, w chwili których grafika ma się pojawić;
   PIERWSZA grafika ma się pojawić między 4. a 9. sekundą Shorta (wybierz do niej pierwszą pasującą myśl, np. hasło
   lub liczbę), kolejne co 5–10 s; nie w ostatnich 4 s; co najmniej 2 s odstępu; teksty krótkie, po polsku, bez emotek;
-- "zblizenia": 2–5 kluczowych słów lub krótkich fraz, na których kamera robi szybkie zbliżenie na twarz (jak u Hannah Fry):
-  puenta, zaskakujące słowo, liczba, mocne stwierdzenie, zmiana tonu; każde to "kotwica": 1–4 kolejne słowa DOSŁOWNIE
-  z transkrypcji; rozłożone w całym fragmencie, nie częściej niż co 4 s.
+- "zblizenia": 3–5 kluczowych momentów, w których kamera robi wyraźne zbliżenie na twarz (jak u Hannah Fry) i trzyma je
+  do końca myśli: puenta, zaskakujące słowo, mocne stwierdzenie, zmiana tonu; każde to "kotwica": 1–4 kolejne słowa
+  DOSŁOWNIE z transkrypcji; wybieraj momenty BEZ grafiki (zbliżenie i grafika nigdy jednocześnie).
 
 Wynik zapisz WYŁĄCZNIE wywołując narzędzie zapisz_shorty (bez odpowiedzi tekstowej).
 
@@ -209,9 +213,11 @@ NARZEDZIE = {
                 "hashtagi": {"type": "string"}, "uzasadnienie": {"type": "string"},
                 "haczyk": TYTUL_SCHEMAT, "okladka": TYTUL_SCHEMAT,
                 "grafiki": {"type": "array", "items": {"type": "object", "properties": {
-                    "typ": {"type": "string", "enum": ["liczba", "kroki", "porownanie", "haslo", "kontrast"]},
+                    "typ": {"type": "string", "enum": ["liczba", "kroki", "porownanie", "haslo", "kontrast", "ilustracja"]},
                     "kotwica": {"type": "string"}, "etykieta": {"type": "string"}, "tekst": {"type": "string"},
-                    "akcent": {"type": "string"}, "punkty": {"type": "array", "items": {"type": "string"}}},
+                    "akcent": {"type": "string"}, "punkty": {"type": "array", "items": {"type": "string"}},
+                    "elementy": {"type": "array", "items": {"type": "object", "properties": {
+                        "nazwa": {"type": "string"}, "ikona": {"type": "string"}}, "required": ["nazwa"]}}},
                     "required": ["typ", "kotwica"]}},
                 "zblizenia": {"type": "array", "items": {"type": "object", "properties": {
                     "kotwica": {"type": "string"}}, "required": ["kotwica"]}}},
@@ -378,7 +384,7 @@ def _sciezka_twarzy(probki, n, indeks, zastepcza):
     return np.interp(np.arange(n), [p[0] for p in pk], [p[1] for p in pk])
 
 
-def zmontuj(segment, warstwy, cel, zblizenia=()):
+def zmontuj(segment, warstwy, cel, zblizenia=(), zamrozenie=0.0):
     """Kadr 9:16 za twarzą + warstwy stylu (haczyk, grafiki, napisy). Zwraca czystą klatkę na okładkę (BGR)."""
     import cv2
     import numpy as np
@@ -396,14 +402,15 @@ def zmontuj(segment, warstwy, cel, zblizenia=()):
     kandydaci = [p for p in probki if p[3] and 0.15 * n <= p[0] <= 0.85 * n]
     i_okl = max(kandydaci, key=lambda p: p[3])[0] if kandydaci else n // 3
     _przygotuj(warstwy)
-    D = n / fps
+    n_zam = int(round(zamrozenie * fps))
+    D = (n + n_zam) / fps
     ff = subprocess.Popen([
         "ffmpeg", "-y", "-v", "error",
         "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{OUT_W}x{OUT_H}", "-r", f"{fps:.5f}", "-i", "-",
         "-i", segment, "-map", "0:v", "-map", "1:a?",
-        "-af", f"loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=out:st={max(0, D - 0.3):.3f}:d=0.3",
+        "-af", f"loudnorm=I=-14:TP=-1.5:LRA=11,apad,afade=t=out:st={max(0, D - 0.8):.3f}:d=0.8", "-t", f"{D:.3f}",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", "-shortest", cel],
+        "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", cel],
         stdin=subprocess.PIPE)
     cap = cv2.VideoCapture(segment)
     i, baza_okl = 0, None
@@ -430,8 +437,11 @@ def zmontuj(segment, warstwy, cel, zblizenia=()):
             klatka = cv2.resize(klatka[int(y0):int(y0 + ch), int(x0):int(x0 + cw)], (OUT_W, OUT_H),
                                 interpolation=cv2.INTER_LINEAR)
             twarz = ((twarz[0] - x0) * z, (twarz[1] - y0) * z, twarz[2] * z)
-        ff.stdin.write(nalozenia(klatka, i / fps, warstwy, twarz).tobytes())
+        ost = nalozenia(klatka, i / fps, warstwy, twarz)
+        ff.stdin.write(ost.tobytes())
         i += 1
+    for _ in range(n_zam if i else 0):  # zatrzymana ostatnia klatka – spokojne zakończenie po puencie
+        ff.stdin.write(ost.tobytes())
     cap.release()
     ff.stdin.close()
     if ff.wait() != 0:
@@ -864,7 +874,67 @@ def grafika_warstwy(g, od, nr=0):
         p = pasek(akcent.upper(), "black", 46, KREM, POMARANCZ, 640, 31, 50, 22)
         out.append(warstwa(p, (OUT_W - p.width) / 2, y + 250 - p.height / 2 + 20, od + 0.8, do, "wipe", True))
         return out, do
+    if typ == "ilustracja" and g.get("elementy"):
+        el = [e for e in g["elementy"] if isinstance(e, dict) and (e.get("nazwa") or "").strip()][:3]
+        if not el:
+            return [], od
+        n = len(el)
+        kw, kh, odst = {1: (460, 500, 0), 2: (400, 440, 50), 3: (310, 360, 30)}[n]
+        szer = n * kw + (n - 1) * odst
+        x0 = (OUT_W - szer) / 2
+        y_k = OUT_H * 0.47 - kh / 2
+        do = od + 2.6 + 0.4 * n
+        if etykieta:
+            fe = _dopasuj(etykieta.upper(), "bold", 860, 50)
+            b = _bbox(etykieta.upper(), fe)
+            pl = zaokraglony(b[2] - b[0] + 60, b[3] - b[1] + 36, GRANAT, 240, 18)
+            _tekst_srodek(ImageDraw.Draw(pl), pl.width / 2, pl.height / 2, etykieta.upper(), fe, POMARANCZ)
+            out.append(warstwa(pl, (OUT_W - pl.width) / 2, y_k - pl.height - 30, od, do, "pop", True))
+        for i, e in enumerate(el):
+            kafel = zaokraglony(kw, kh, KREM, 250, 30)
+            d = ImageDraw.Draw(kafel)
+            d.rounded_rectangle((0, kh - 14, kw - 1, kh - 1), 6, fill=POMARANCZ + (255,))
+            ik = ikona(e.get("ikona") or "", int(kw * 0.62))
+            nazwa = e["nazwa"].strip()
+            fn = _dopasuj(nazwa, "black", kw - 40, 64 if n > 2 else 76, 26)
+            if ik:
+                kafel.alpha_composite(ik, ((kw - ik.width) // 2, 34))
+                _tekst_srodek(d, kw / 2, kh - 70, nazwa, fn, GRANAT)
+            else:
+                _tekst_srodek(d, kw / 2, kh / 2, nazwa, _dopasuj(nazwa, "black", kw - 40, 90, 26), GRANAT)
+            out.append(warstwa(kafel, x0 + i * (kw + odst), y_k, od + 0.15 + 0.4 * i, do, "pop", True))
+        return out, do
     return [], od
+
+
+def ikona(znak, rozmiar):
+    """Emoji jako obrazek (Twemoji, CC-BY 4.0), powiększone; None gdy brak."""
+    from PIL import Image
+    if not znak:
+        return None
+    kody = [f"{ord(c):x}" for c in znak]
+    warianty = ["-".join(kody)]
+    if "200d" not in kody:
+        warianty.append("-".join(k for k in kody if k != "fe0f"))
+    kat = os.path.join(WORK, "ikony")
+    os.makedirs(kat, exist_ok=True)
+    for w in warianty:
+        p = os.path.join(kat, w + ".png")
+        if not os.path.exists(p):
+            try:
+                r = requests.get(f"https://raw.githubusercontent.com/jdecked/twemoji/main/assets/72x72/{w}.png", timeout=30)
+                if r.status_code != 200:
+                    continue
+                with open(p, "wb") as f:
+                    f.write(r.content)
+            except requests.RequestException:
+                continue
+        try:
+            return Image.open(p).convert("RGBA").resize((rozmiar, rozmiar), Image.LANCZOS)
+        except Exception:
+            pass
+    print(f"[ostrzeżenie] brak ikony dla {znak!r}", flush=True)
+    return None
 
 
 def _norm(s):
@@ -912,34 +982,69 @@ def zaplanuj_warstwy(f, D):
         print(f"[grafika] {g.get('typ')} {od:.1f}–{do:.1f} s", flush=True)
     for od, do, tekst in frazy(f["slowa"], f["start"], f["koniec"]):
         warstwy.append(napis_warstwa(tekst, od, min(do, D)))
+    f["_zajete"] = [z for z in zajete if z[1] > z[0]]
     return warstwy
 
 
 def zaplanuj_zblizenia(f, D):
-    """Szybkie zbliżenia na twarz przy kluczowych słowach: lista (od, do, poziom) względem początku Shorta."""
+    """Wyraźne zbliżenia na twarz przy kluczowych słowach, trzymane do końca myśli; nigdy razem z grafiką.
+    Na końcu Shorta zbliżenie na puentę (ostatnie zdanie). Zwraca listę (od, do, poziom) względem początku Shorta."""
+    zajete = f.get("_zajete") or []
+    slowa = f["slowa"]
+    rel = [(w["s"] - f["start"], w["e"] - f["start"], w["w"]) for w in slowa]
+
+    def koniec_zdania(od):  # koniec zdania, w którym pada kotwica
+        for s, e, w in rel:
+            if s >= od and re.search(r"[.!?…]$", w):
+                return e
+        return rel[-1][1] if rel else od + 3
+
+    def przytnij(od, do):
+        for g_od, g_do in zajete:
+            if g_od - 0.2 <= od < g_do + 0.2:
+                od = g_do + 0.2
+            if od < g_od < do:
+                do = g_od - 0.25
+        return od, do
+
     out = []
+    # puenta: ostatnie zdanie do samego końca
+    puenta = None
+    if len(rel) > 3:
+        st = rel[0][0]
+        for k in range(len(rel) - 2, -1, -1):
+            if re.search(r"[.!?…]$", rel[k][2]):
+                st = rel[k + 1][0]
+                break
+        st = max(st, D - 6.0)
+        od, do = przytnij(st - 0.1, D + 5)
+        if do - od >= 1.5:
+            puenta = (od, D + 5, 1.32)
     for i, z in enumerate(f.get("zblizenia") or []):
         k = (z.get("kotwica") if isinstance(z, dict) else str(z)) or ""
-        t = czas_kotwicy(k, f["slowa"])
+        t = czas_kotwicy(k, slowa)
         if t is None:
             continue
-        od = t - f["start"] - 0.05
-        # koniec: ostatnie słowo frazy + chwila, 1,2–3 s
-        n = len(k.split())
-        idx = next((j for j, w in enumerate(f["slowa"]) if w["s"] == t), None)
-        kon = f["slowa"][min(len(f["slowa"]) - 1, idx + n - 1)]["e"] - f["start"] if idx is not None else od + 1.5
-        do = min(max(kon + 0.6, od + 1.2), od + 3.0, D - 0.2)
-        if od < 0.3 or do - od < 0.8 or (out and od < out[-1][1] + 1.5):
+        od = t - f["start"] - 0.1
+        do = min(max(koniec_zdania(od) + 0.4, od + 2.5), od + 5.0)
+        od, do = przytnij(od, do)
+        if puenta:
+            do = min(do, puenta[0] - 0.8)
+        if od < HOOK_S or do - od < 1.5 or any(od < b + 0.6 and do > a - 0.6 for a, b, _ in out):
             continue
-        out.append((od, do, 1.22 if i % 2 == 0 else 1.14))
-        print(f"[zbliżenie] {od:.1f}–{do:.1f} s ×{out[-1][2]}: {k}", flush=True)
+        out.append((od, do, 1.38 if len(out) % 2 == 0 else 1.28))
+    if puenta:
+        out.append(puenta)
+    out.sort()
+    for od, do, poz in out:
+        print(f"[zbliżenie] {od:.1f}–{min(do, D):.1f} s ×{poz}", flush=True)
     return out
 
 
 def _zoom(zblizenia, t):
     for od, do, poz in zblizenia:
         if od <= t < do:
-            k = min(1.0, (t - od) / 0.12, (do - t) / 0.12)
+            k = min(1.0, (t - od) / 0.3, (do - t) / 0.3)
             k = k * k * (3 - 2 * k)
             return 1 + (poz - 1) * k
     return 1.0
@@ -1130,13 +1235,19 @@ def wyslij_plik(sciezka, nazwa, folder_id, mime):
     return r2.json()["id"]
 
 
-def zrob_shorta(src, f, nr, cel):
+def zrob_shorta(src, f, nr, cel, slowa_wszystkie=None):
     """Wycina fragment, montuje 9:16 w stylu marki (bez planszy końcowej). Zwraca ścieżkę okładki JPG."""
+    # zakończenie: ok. 0,9 s spokoju po ostatnim słowie (naturalna pauza z nagrania, brak – zatrzymana klatka)
+    ost = f["slowa"][-1]["e"]
+    nast = next((w["s"] for w in (slowa_wszystkie or []) if w["s"] > ost + 0.01), ost + 3.0)
+    pauza = max(0.0, min(0.9, nast - ost - 0.12))
+    f["koniec"] = ost + pauza
+    zamr = round(0.9 - pauza, 2)
     seg = os.path.join(WORK, f"seg{nr}.mp4")
     wytnij_segment(src, f["start"], f["koniec"], seg)
     D = f["koniec"] - f["start"]
     warstwy = zaplanuj_warstwy(f, D)
-    baza = zmontuj(seg, warstwy, cel, zaplanuj_zblizenia(f, D))
+    baza = zmontuj(seg, warstwy, cel, zaplanuj_zblizenia(f, D), zamr)
     os.remove(seg)
     if baza is None:
         return None
@@ -1247,7 +1358,7 @@ def main():
             f = {**prop, "start": d[0], "koniec": d[1], "slowa": d[2]}
             etap(f"Poprawka {nr}/{len(poprawki)}: montaż")
             out = os.path.join(WORK, f"short{nr}.mp4")
-            okl = zrob_shorta(src, f, nr, out)
+            okl = zrob_shorta(src, f, nr, out, slowa)
             podmien_na_dysku(out, p["plik_id"])
             pod_id = okl_id = ""
             if ust.get("folder_podglady"):
@@ -1281,7 +1392,7 @@ def main():
     for nr, f in enumerate(fragmenty, 1):
         etap(f"Montaż {nr}/{len(fragmenty)}")
         out = os.path.join(WORK, f"short{nr}.mp4")
-        okl = zrob_shorta(src, f, nr, out)
+        okl = zrob_shorta(src, f, nr, out, slowa)
         etap(f"Wysyłanie na Dysk {nr}/{len(fragmenty)}")
         plik_id = wyslij_na_dysk(out, nazwa_pliku(job, nr, f.get("tytul", "")), ust["folder_shorty"])
         pod_id = okl_id = ""
