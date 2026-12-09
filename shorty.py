@@ -180,7 +180,7 @@ Do każdego fragmentu napisz (język: {jezyk}):
   • "haslo" – kluczowe hasło lub dla kogo to jest: "etykieta" (mały nagłówek), "tekst" (do 30 znaków), opcjonalnie "akcent";
   • "kontrast" – puenta typu „A ≠ B”: "tekst" (np. „Ten sam przepis”), "akcent" (np. „Ten sam wynik”);
   • "ilustracja" – obrazowe przedstawienie tego, o czym mowa: marki, firmy, przedmioty, miejsca, ludzie, czynności
-    (np. „logo IKEI, Coca-Coli” → elementy [{"nazwa": "IKEA", "ikona": "🛋️"}, {"nazwa": "Coca-Cola", "ikona": "🥤"}]):
+    (np. „logo IKEI, Coca-Coli” → elementy [{{"nazwa": "IKEA", "ikona": "🛋️"}}, {{"nazwa": "Coca-Cola", "ikona": "🥤"}}]):
     "elementy" (1–3, "nazwa" do 14 znaków, "ikona" = jedno emoji najlepiej oddające rzecz), opcjonalnie "etykieta";
     używaj zawsze, gdy w wypowiedzi padają konkretne nazwy lub rzeczy, które da się pokazać;
   każda grafika ma "kotwica": 2–5 kolejnych słów DOSŁOWNIE z transkrypcji, w chwili których grafika ma się pojawić;
