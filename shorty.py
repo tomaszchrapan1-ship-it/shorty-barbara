@@ -147,10 +147,12 @@ Masz transkrypcję długiego nagrania: jedna osoba mówi do kamery. Kanał: {opi
 
 Wybierz od {ile_min} do {ile_max} najlepszych fragmentów na osobne Shorty. Zasady:
 - każdy fragment trwa od {dl_min} do {dl_max} sekund;
-- pierwsze 2–3 sekundy to mocny haczyk (pytanie, zaskakujące stwierdzenie, konkretna obietnica) – nie zaczynaj od wstępu, powitania ani „i…”, „więc…”;
+- POCZĄTEK: pierwsze zdanie rozpoczyna myśl i jest zrozumiałe bez wcześniejszych zdań (żadnych odniesień wstecz:
+  „to”, „tego”, „właśnie”, „i”, „a”, „ale”, „więc”, „no i”, „czyli”, „jak mówiłam”); najlepiej mocne zdanie
+  (pytanie, zaskakujące stwierdzenie, teza); start dokładnie na początku tego zdania;
 - fragment jest zrozumiały bez reszty filmu i KOŃCZY SIĘ DOMKNIĘTYM WĄTKIEM: ostatnie zdanie to wniosek, puenta albo rada;
   nie kończ w środku wyliczenia, przykładu, historii ani na zapowiedzi kolejnej myśli („i druga rzecz…”, „ale…”, „bo…”);
-  lepiej krócej, ale domknięte, niż dłużej i urwane;
+  lepiej krócej, ale domknięte, niż dłużej i urwane – długość jest mniej ważna niż dobry początek i koniec;
 - fragmenty się nie nakładają; wybieraj z różnych części nagrania i różne tematy;
 - pomijaj powitania, zapowiedzi, prośby o subskrypcję, przejęzyczenia i dygresje;
 - początek i koniec podawaj w sekundach, dokładnie na granicy zdań z transkrypcji.
@@ -189,9 +191,9 @@ Do każdego fragmentu napisz (język: {jezyk}):
   każda grafika ma "kotwica": 2–5 kolejnych słów DOSŁOWNIE z transkrypcji, w chwili których grafika ma się pojawić;
   PIERWSZA grafika ma się pojawić między 4. a 9. sekundą Shorta (wybierz do niej pierwszą pasującą myśl, np. hasło
   lub liczbę), kolejne co 5–10 s; nie w ostatnich 4 s; co najmniej 2 s odstępu; teksty krótkie, po polsku, bez emotek;
-- "zblizenia": 3–5 kluczowych momentów, w których kamera robi wyraźne zbliżenie na twarz (jak u Hannah Fry) i trzyma je
-  do końca myśli: puenta, zaskakujące słowo, mocne stwierdzenie, zmiana tonu; każde to "kotwica": 1–4 kolejne słowa
-  DOSŁOWNIE z transkrypcji; wybieraj momenty BEZ grafiki (zbliżenie i grafika nigdy jednocześnie).
+- "zblizenia": 1–2 propozycje (użyte zostanie jedno) najważniejszego momentu na płynne zbliżenie kamery na twarz:
+  najmocniejsze stwierdzenie albo zaskoczenie w środku fragmentu; każde to "kotwica": 1–4 kolejne słowa DOSŁOWNIE
+  z transkrypcji; moment BEZ grafiki (zbliżenie i grafika nigdy jednocześnie).
 
 Wynik zapisz WYŁĄCZNIE wywołując narzędzie zapisz_shorty (bez odpowiedzi tekstowej).
 
@@ -277,7 +279,12 @@ def dopasuj_do_slow(frag, slowa, dl_min, dl_max, dlugosc):
         print(f"[fragment] {s:.0f}-{e:.0f} s: brak słów w tym zakresie", flush=True)
         return None
     a, b = idx[0], idx[-1]
-    limit = min(dl_max, 90)
+    limit = min(dl_max + 8, 90)
+    # początek na początku zdania: cofnij do najbliższego początku zdania (≤ 8 s) albo przesuń do przodu (≤ 3 s)
+    pocz = lambda i: i == 0 or re.search(r"[.!?…]$", slowa[i - 1]["w"]) or slowa[i]["s"] - slowa[i - 1]["e"] > 0.8
+    kand = [i for i in range(max(0, a - 60), min(b, a + 30)) if pocz(i) and -8 <= slowa[i]["s"] - s <= 3]
+    if kand:  # najbliższy początek zdania (przesunięcie do przodu liczone półtora raza)
+        a = min(kand, key=lambda i: (s - slowa[i]["s"]) if slowa[i]["s"] <= s else 1.5 * (slowa[i]["s"] - s))
     koniec_zdania = lambda i: re.search(r"[.!?…]$", slowa[i]["w"])
     dl = lambda i: slowa[i]["e"] - slowa[a]["s"]
     # koniec zdania tuż przed końcem AI (≤ 1,2 s) – utnij tam, zamiast zaczynać nowe zdanie
@@ -291,7 +298,7 @@ def dopasuj_do_slow(frag, slowa, dl_min, dl_max, dlugosc):
     if koniec_zdania(j):
         b = j
     # bardzo krótki – dociągnij do kolejnego końca zdania
-    while dl(b) < max(15, dl_min - 5) and b + 1 < len(slowa) and dl(b + 1) <= limit:
+    while dl(b) < 12 and b + 1 < len(slowa) and dl(b + 1) <= limit:
         b += 1
         while not koniec_zdania(b) and b + 1 < len(slowa) and dl(b + 1) <= limit:
             b += 1
@@ -300,12 +307,89 @@ def dopasuj_do_slow(frag, slowa, dl_min, dl_max, dlugosc):
         ok = [i for i in range(a, b + 1) if dl(i) <= limit and koniec_zdania(i)] or \
              [i for i in range(a, b + 1) if dl(i) <= limit]
         b = ok[-1]
-    start = max(0.0, slowa[a]["s"] - 0.15)
+    poprz_e = slowa[a - 1]["e"] if a > 0 else 0.0
+    start = max(0.0, poprz_e + 0.05, slowa[a]["s"] - 0.3) if a > 0 else max(0.0, slowa[a]["s"] - 0.3)
     koniec = min(dlugosc, slowa[b]["e"] + 0.4)
     print(f"[fragment] AI {s:.0f}-{e:.0f} s ({e - s:.0f} s) -> {start:.0f}-{koniec:.0f} s ({koniec - start:.0f} s)", flush=True)
     if koniec - start < 12:
         return None
     return start, koniec, slowa[a:b + 1]
+
+
+GRANICE = {
+    "name": "zapisz_granice",
+    "description": "Zapisuje numer pierwszego i ostatniego zdania Shorta.",
+    "input_schema": {"type": "object", "properties": {
+        "pierwsze": {"type": "integer"}, "ostatnie": {"type": "integer"}, "uzasadnienie": {"type": "string"}},
+        "required": ["pierwsze", "ostatnie"]}}
+
+
+def zdania(slowa):
+    """Podział słów na zdania (koniec: . ! ? … albo pauza > 0,8 s). Zwraca listy indeksów słów."""
+    out, akt = [], []
+    for i, w in enumerate(slowa):
+        if akt and w["s"] - slowa[akt[-1]]["e"] > 0.8:
+            out.append(akt)
+            akt = []
+        akt.append(i)
+        if re.search(r"[.!?…]$", w["w"]):
+            out.append(akt)
+            akt = []
+    if akt:
+        out.append(akt)
+    return out
+
+
+def weryfikuj_granice(f, slowa, ust, dlugosc):
+    """Druga, uważna decyzja AI o pierwszym i ostatnim zdaniu Shorta na tle sąsiednich zdań."""
+    try:
+        okno = [i for i, w in enumerate(slowa) if f["start"] - 35 <= w["s"] <= f["koniec"] + 30]
+        if not okno:
+            return None
+        lok = [slowa[i] for i in okno]
+        zd = zdania(lok)
+        w_srodku = lambda z: lok[z[0]]["s"] >= f["start"] - 0.2 and lok[z[-1]]["e"] <= f["koniec"] + 0.5
+        linie = [f"[{n}] {lok[z[0]]['s'] - f['start']:+.1f} s{' *' if w_srodku(z) else ''}: "
+                 + " ".join(lok[i]["w"] for i in z) for n, z in enumerate(zd)]
+        prompt = (f"Montuję pionowy Short z nagrania (kanał: {ust.get('opis_kanalu', '')}). Poniżej zdania z okolicy "
+                  f"wybranego fragmentu; gwiazdką (*) oznaczone zdania obecnie w Shorcie, czasy względem jego początku.\n"
+                  f"Wybierz NAJLEPSZE pierwsze i ostatnie zdanie, tak aby:\n"
+                  f"- pierwsze zdanie otwierało myśl i było zrozumiałe bez wcześniejszych (bez „to”, „tego”, „i”, „a”, "
+                  f"„ale”, „więc”, „czyli”, „właśnie” na początku i bez odniesień do czegoś, czego widz nie słyszał), "
+                  f"najlepiej mocne: pytanie, teza, zaskoczenie;\n"
+                  f"- ostatnie zdanie domykało myśl: wniosek, puenta albo rada; nie zapowiedź, nie „ale…”, nie środek "
+                  f"wyliczenia; po nim w nagraniu zaczyna się nowy wątek albo dygresja;\n"
+                  f"- całość trwała od 12 do {int(ust['dl_max']) + 8} s (najlepiej {ust['dl_min']}–{ust['dl_max']} s); "
+                  f"dobry początek i koniec są ważniejsze niż długość;\n"
+                  f"- temat pozostał ten sam co w zdaniach z gwiazdką.\n"
+                  f"Odpowiedz wywołując narzędzie zapisz_granice.\n\nZDANIA:\n" + "\n".join(linie))
+        r = requests.post("https://api.anthropic.com/v1/messages", timeout=300, headers={
+            "x-api-key": os.environ["CLAUDE_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"},
+            data=json.dumps({"model": MODEL_CLAUDE, "max_tokens": 4000, "tools": [GRANICE],
+                             "tool_choice": {"type": "auto"}, "messages": [{"role": "user", "content": prompt}]}))
+        if r.status_code != 200:
+            print(f"[granice] Claude {r.status_code}: {r.text[:200]}", flush=True)
+            return None
+        wej = next((b.get("input") for b in r.json().get("content", []) if b.get("type") == "tool_use"), None)
+        if not wej:
+            return None
+        p, o = int(wej["pierwsze"]), int(wej["ostatnie"])
+        if not (0 <= p <= o < len(zd)):
+            return None
+        a, b = okno[zd[p][0]], okno[zd[o][-1]]
+        dl = slowa[b]["e"] - slowa[a]["s"]
+        if dl < 10 or dl > int(ust["dl_max"]) + 12:
+            print(f"[granice] odrzucone ({dl:.0f} s)", flush=True)
+            return None
+        poprz_e = slowa[a - 1]["e"] if a > 0 else 0.0
+        start = max(0.0, poprz_e + 0.05, slowa[a]["s"] - 0.3) if a > 0 else max(0.0, slowa[a]["s"] - 0.3)
+        koniec = min(dlugosc, slowa[b]["e"] + 0.4)
+        print(f"[granice] {f['start']:.1f}–{f['koniec']:.1f} -> {start:.1f}–{koniec:.1f} s ({koniec - start:.0f} s): "
+              f"{wej.get('uzasadnienie', '')[:160]}", flush=True)
+        return start, koniec, slowa[a:b + 1]
+    except Exception as e:
+        print(f"[granice] błąd: {e}", flush=True)
+        return None
 
 
 # ───────────────────────── Kadr 9:16 za twarzą ─────────────────────────
@@ -406,6 +490,7 @@ def zmontuj(segment, warstwy, cel, zblizenia=(), zamrozenie=0.0):
     kandydaci = [p for p in probki if p[3] and 0.15 * n <= p[0] <= 0.85 * n]
     i_okl = max(kandydaci, key=lambda p: p[3])[0] if kandydaci else n // 3
     _przygotuj(warstwy)
+    odsun_od_twarzy(warstwy, fy, fh, gora, skala, fps)
     n_zam = int(round(zamrozenie * fps))
     D = (n + n_zam) / fps
     ff = subprocess.Popen([
@@ -691,7 +776,7 @@ def haczyk_warstwy(haczyk, D):
 
 
 def frazy(slowa, start, koniec):
-    """Napisy frazami (do ~40 znaków, 1–2 linie) – czasy względem początku Shorta."""
+    """Napisy frazami (do ~24 znaków, 1–2 linie). Zwraca (od, do, słowa) – czasy względem początku Shorta."""
     grupy, g = [], []
     for w in slowa:
         dl = len(" ".join(x["w"] for x in g + [w]))
@@ -708,32 +793,56 @@ def frazy(slowa, start, koniec):
     for i, g in enumerate(grupy):
         nast = grupy[i + 1][0]["s"] if i + 1 < len(grupy) else koniec
         do = nast if nast - g[-1]["e"] < 0.6 else g[-1]["e"] + 0.25
-        tekst = " ".join(x["w"] for x in g)
-        tekst = re.sub(r"[.,;:…]+$", "", tekst) if not tekst.endswith("?") and not tekst.endswith("!") else tekst
-        out.append((max(0.0, g[0]["s"] - start), max(0.1, do - start), tekst))
+        out.append((max(0.0, g[0]["s"] - start), max(0.1, do - start), g))
     return out
 
 
-def napis_warstwa(tekst, od, do):
-    """Biały pogrubiony tekst na granatowej zaokrąglonej etykiecie."""
-    from PIL import Image, ImageDraw
+ZOLTY = (255, 212, 38)
+
+
+def napis_warstwy(slowa, od, do, start):
+    """Fraza na granatowej etykiecie; wymawiane słowo żółte (osobna warstwa na każde słowo)."""
+    from PIL import ImageDraw
+    wyrazy = [re.sub(r"[.,;:…]+$", "", w["w"]) or w["w"] for w in slowa]
+    tekst = " ".join(wyrazy)
     f = czcionka("black", NAPIS_ROZMIAR)
     linie = _zawin(tekst, f, 960)
     if len(linie) > 2 or any(_szer(l, f) > 1000 for l in linie):  # bardzo długie słowa – zmniejsz
-        f = _dopasuj(max(tekst.split(), key=len), "black", 980, NAPIS_ROZMIAR - 16, 60)
+        f = _dopasuj(max(wyrazy, key=len), "black", 980, NAPIS_ROZMIAR - 16, 60)
         linie = _zawin(tekst, f, 1000)[:3]
-    if len(linie) == 2:  # wyrównaj linie (jak w rolkach: „zarabiania miesięcznie / właśnie takich pieniędzy”)
-        slowa_ = tekst.split()
-        najlepszy = min(range(1, len(slowa_)), key=lambda k: abs(_szer(" ".join(slowa_[:k]), f) - _szer(" ".join(slowa_[k:]), f)))
-        linie = [" ".join(slowa_[:najlepszy]), " ".join(slowa_[najlepszy:])]
+    if len(linie) == 2 and len(wyrazy) > 1:  # wyrównaj długość linii
+        k = min(range(1, len(wyrazy)), key=lambda k: abs(_szer(" ".join(wyrazy[:k]), f) - _szer(" ".join(wyrazy[k:]), f)))
+        podzial = [wyrazy[:k], wyrazy[k:]]
+    else:
+        podzial, i = [], 0
+        for l in linie:
+            n = len(l.split())
+            podzial.append(wyrazy[i:i + n])
+            i += n
     lh = int(f.size * 1.18)
-    w = max(_szer(l, f) for l in linie) + 80
-    h = lh * len(linie) + 44
-    im = zaokraglony(w, h, GRANAT, 238, 34)
-    d = ImageDraw.Draw(im)
-    for i, l in enumerate(linie):
-        _tekst_srodek(d, w / 2, 22 + lh * i + lh / 2, l, f, BIALY)
-    return warstwa(im, (OUT_W - w) / 2, NAPISY_Y - h / 2, od, do, "napis")
+    spacja = _szer("a a", f) - _szer("aa", f)
+    w = max(_szer(" ".join(l), f) for l in podzial) + 80
+    h = lh * len(podzial) + 44
+    pozycje = []  # (x, y_srodek) każdego słowa
+    for li, l in enumerate(podzial):
+        x = (w - _szer(" ".join(l), f)) / 2
+        for s in l:
+            pozycje.append((x, 22 + lh * li + lh / 2))
+            x += _szer(s, f) + spacja
+    out = []
+    for ai in range(len(wyrazy)):
+        im = zaokraglony(w, h, GRANAT, 238, 34)
+        d = ImageDraw.Draw(im)
+        for wi, (s, (x, yc)) in enumerate(zip(wyrazy, pozycje)):
+            b = d.textbbox((0, 0), s, font=f)
+            d.text((x - b[0], yc - (b[1] + b[3]) / 2), s, font=f, fill=ZOLTY if wi == ai else BIALY)
+        t0 = od if ai == 0 else slowa[ai]["s"] - start
+        t1 = slowa[ai + 1]["s"] - start if ai + 1 < len(slowa) else do
+        x = warstwa(im, (OUT_W - w) / 2, NAPISY_Y - h / 2, max(od, t0), max(t0 + 0.04, t1), "napis")
+        x["bez_wej"] = ai > 0
+        x["bez_wyj"] = ai + 1 < len(slowa)
+        out.append(x)
+    return out
 
 
 def _karta(w, h):
@@ -1073,6 +1182,8 @@ def czas_kotwicy(kotwica, slowa):
 def zaplanuj_warstwy(f, D):
     """Wszystkie warstwy Shorta: haczyk, grafiki z planu AI, napisy (bez kolizji)."""
     warstwy = haczyk_warstwy(f.get("haczyk") or {"linie": [f.get("tytul", "")]}, D)
+    for x in warstwy:
+        x["grupa"] = "haczyk"
     zajete = [(0.0, HOOK_S if warstwy else 0.0)]
     for nr, g in enumerate(f.get("grafiki") or []):
         t = czas_kotwicy(g.get("kotwica"), f["slowa"])
@@ -1084,6 +1195,8 @@ def zaplanuj_warstwy(f, D):
             print(f"[grafika] pominięta (za blisko końca): {g.get('typ')}", flush=True)
             continue
         w, do = grafika_warstwy(g, od, nr)
+        for x in w:
+            x["grupa"] = None if (g.get("typ") or "") == "porownanie" else nr
         if not w:
             print(f"[grafika] pominięta (niepełne dane): {g}", flush=True)
             continue
@@ -1094,91 +1207,81 @@ def zaplanuj_warstwy(f, D):
         warstwy += w
         zajete.append((od, do))
         print(f"[grafika] {g.get('typ')} {od:.1f}–{do:.1f} s", flush=True)
-    for od, do, tekst in frazy(f["slowa"], f["start"], f["koniec"]):
-        warstwy.append(napis_warstwa(tekst, od, min(do, D)))
+    for od, do, g in frazy(f["slowa"], f["start"], f["koniec"]):
+        warstwy += napis_warstwy(g, od, min(do, D), f["start"])
     f["_zajete"] = [z for z in zajete if z[1] > z[0]]
     return warstwy
 
 
 def zaplanuj_zblizenia(f, D):
-    """Wyraźne zbliżenia na twarz przy kluczowych słowach, trzymane do końca myśli; nigdy razem z grafiką.
-    Na końcu Shorta zbliżenie na puentę (ostatnie zdanie). Zwraca listę (od, do, poziom) względem początku Shorta."""
-    zajete = f.get("_zajete") or []
-    slowa = f["slowa"]
-    rel = [(w["s"] - f["start"], w["e"] - f["start"], w["w"]) for w in slowa]
+    """Jedno płynne zbliżenie na twarz w najważniejszym momencie (wskazanym przez AI), nigdy razem z grafiką.
+    Zwraca listę [(od, do, poziom)] względem początku Shorta."""
+    zajete = [(0.0, HOOK_S)] + list(f.get("_zajete") or [])
+    rel = [(w["s"] - f["start"], w["e"] - f["start"], w["w"]) for w in f["slowa"]]
 
-    def koniec_zdania(od):  # koniec zdania, w którym pada kotwica
+    def koniec_zdania(od):
         for s, e, w in rel:
-            if s >= od and re.search(r"[.!?…]$", w):
+            if s >= od + 1.0 and re.search(r"[.!?…]$", w):
                 return e
-        return rel[-1][1] if rel else od + 3
+        return rel[-1][1] if rel else od + 4
 
-    def przytnij(od, do):
-        for g_od, g_do in zajete:
-            if g_od - 0.2 <= od < g_do + 0.2:
-                od = g_do + 0.2
-            if od < g_od < do:
-                do = g_od - 0.25
-        return od, do
-
-    out = []
-    # puenta: ostatnie zdanie do samego końca
-    puenta = None
-    if len(rel) > 3:
-        st = rel[0][0]
-        for k in range(len(rel) - 2, -1, -1):
-            if re.search(r"[.!?…]$", rel[k][2]):
-                st = rel[k + 1][0]
-                break
-        st = max(st, D - 6.0)
-        od, do = przytnij(st - 0.1, D + 5)
-        if do - od >= 1.5:
-            puenta = (od, D + 5, 1.32)
-    for i, z in enumerate(f.get("zblizenia") or []):
+    kandydaci = []
+    for z in f.get("zblizenia") or []:
         k = (z.get("kotwica") if isinstance(z, dict) else str(z)) or ""
-        t = czas_kotwicy(k, slowa)
+        t = czas_kotwicy(k, f["slowa"])
         if t is None:
             print(f"[zbliżenie] pominięte (nie znaleziono cytatu): {k}", flush=True)
             continue
-        od = t - f["start"] - 0.1
-        do = min(max(koniec_zdania(od) + 0.4, od + 2.5), od + 5.0)
-        od, do = przytnij(od, do)
-        if puenta:
-            do = min(do, puenta[0] - 0.8)
-        if od < HOOK_S or do - od < 1.5 or any(od < b + 0.6 and do > a - 0.6 for a, b, _ in out):
-            print(f"[zbliżenie] pominięte (koliduje z grafiką lub innym zbliżeniem): {k}", flush=True)
+        kandydaci.append((t - f["start"] - 0.6, k))
+    # zapas: początek zdania w połowie Shorta
+    for i in range(1, len(rel)):
+        if re.search(r"[.!?…]$", rel[i - 1][2]) and rel[i][0] > D * 0.35:
+            kandydaci.append((rel[i][0] - 0.6, "(początek zdania)"))
+            break
+    for od, k in kandydaci:
+        do = min(max(koniec_zdania(od) + 1.0, od + 4.5), od + 7.5, D - 1.0)
+        kol = [g for g in zajete if od - 0.3 < g[1] and do + 0.3 > g[0]]
+        if kol:
+            nast = min([g[0] for g in zajete if g[0] > od] + [D])
+            do = min(do, nast - 0.4)
+        if od < HOOK_S + 0.3 or do - od < 3.5 or any(od < g[1] + 0.3 and do > g[0] - 0.3 for g in zajete):
+            print(f"[zbliżenie] pominięte (koliduje z grafiką albo za krótkie): {k}", flush=True)
             continue
-        out.append((od, do, 1.38 if len(out) % 2 == 0 else 1.28))
-    if puenta:
-        out.append(puenta)
-    # uzupełnienie: w dłuższych przerwach bez grafiki i zbliżenia – zbliżenie od początku zdania
-    zajete_wsz = sorted([(0.0, HOOK_S)] + [(a, b) for a, b in zajete] + [(a, b) for a, b, _ in out])
-    for s, e, w in rel:
-        idx = rel.index((s, e, w))
-        if idx == 0 or not re.search(r"[.!?…]$", rel[idx - 1][2]):
-            continue  # tylko początki zdań
-        od = s - 0.1
-        if any(a - 2.5 < od < b + 2.5 for a, b in zajete_wsz):
-            continue
-        nast = min([a for a, b in zajete_wsz if a > od] + [D])
-        do = min(koniec_zdania(od) + 0.4, od + 4.5, nast - 0.6)
-        if do - od < 2.0:
-            continue
-        out.append((od, do, 1.38 if len(out) % 2 == 0 else 1.28))
-        zajete_wsz = sorted(zajete_wsz + [(od, do)])
-    out.sort()
-    for od, do, poz in out:
-        print(f"[zbliżenie] {od:.1f}–{min(do, D):.1f} s ×{poz}", flush=True)
-    return out
+        print(f"[zbliżenie] {od:.1f}–{do:.1f} s ×1.3: {k}", flush=True)
+        return [(od, do, 1.3)]
+    return []
 
 
 def _zoom(zblizenia, t):
     for od, do, poz in zblizenia:
         if od <= t < do:
-            k = min(1.0, (t - od) / 0.3, (do - t) / 0.3)
+            k = min(1.0, (t - od) / 1.3, (do - t) / 1.3)
             k = k * k * (3 - 2 * k)
             return 1 + (poz - 1) * k
     return 1.0
+
+
+def odsun_od_twarzy(warstwy, fy, fh, gora, skala, fps):
+    """Przesuwa każdą grafikę (całą grupę warstw) w dół tak, by zaczynała się pod brodą."""
+    import numpy as np
+    grupy = {}
+    for x in warstwy:
+        if x.get("grupa") is not None and x["img"] is not None:
+            grupy.setdefault(x["grupa"], []).append(x)
+    n = len(fy)
+    for g, ws in grupy.items():
+        od, do = min(x["od"] for x in ws), max(x["do"] for x in ws)
+        a, b = max(0, int(od * fps)), min(n, int(do * fps) + 1)
+        if b <= a:
+            continue
+        broda = np.percentile(((fy[a:b] - gora) + 0.62 * fh[a:b]) * skala, 90) + 45
+        gora_g = min(x["y"] for x in ws)
+        dol_g = max(x["y"] + x["img"].height for x in ws)
+        przes = int(min(max(0, broda - gora_g), max(0, OUT_H - 140 - dol_g)))
+        if przes:
+            for x in ws:
+                x["y"] += przes
+            print(f"[twarz] grafika {g} przesunięta o {przes} px w dół", flush=True)
 
 
 def _przygotuj(warstwy):
@@ -1194,8 +1297,9 @@ def _przygotuj(warstwy):
 def _wspolczynnik(x, t):
     if t < x["od"] or t >= x["do"]:
         return 0.0
-    wej = 1.0 if x["anim"] in ("brak_wejscia",) else min(1.0, (t - x["od"]) / (0.12 if x["anim"] == "napis" else 0.25))
-    wyj = min(1.0, (x["do"] - t) / (0.1 if x["anim"] == "napis" else 0.25))
+    wej = 1.0 if x["anim"] in ("brak_wejscia",) or x.get("bez_wej") else \
+        min(1.0, (t - x["od"]) / (0.12 if x["anim"] == "napis" else 0.25))
+    wyj = 1.0 if x.get("bez_wyj") else min(1.0, (x["do"] - t) / (0.1 if x["anim"] == "napis" else 0.25))
     return max(0.0, min(wej, wyj))
 
 
@@ -1487,6 +1591,9 @@ def main():
             if not d:
                 raise RuntimeError(f"Nie udało się dopasować poprawki dla {p.get('id')}")
             f = {**prop, "start": d[0], "koniec": d[1], "slowa": d[2]}
+            g = weryfikuj_granice(f, slowa, ust, dlugosc)
+            if g:
+                f.update(start=g[0], koniec=g[1], slowa=g[2])
             etap(f"Poprawka {nr}/{len(poprawki)}: montaż")
             out = os.path.join(WORK, f"short{nr}.mp4")
             okl = zrob_shorta(src, f, nr, out, slowa)
@@ -1521,6 +1628,10 @@ def main():
 
     wyniki = []
     for nr, f in enumerate(fragmenty, 1):
+        etap(f"Granice {nr}/{len(fragmenty)}")
+        g = weryfikuj_granice(f, slowa, ust, dlugosc)
+        if g and not any(g[0] < x["koniec"] and g[1] > x["start"] for x in fragmenty if x is not f):
+            f.update(start=g[0], koniec=g[1], slowa=g[2])
         etap(f"Montaż {nr}/{len(fragmenty)}")
         out = os.path.join(WORK, f"short{nr}.mp4")
         okl = zrob_shorta(src, f, nr, out, slowa)
