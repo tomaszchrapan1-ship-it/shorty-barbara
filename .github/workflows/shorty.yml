@@ -46,6 +46,7 @@ jobs:
       WEBAPP_URL: ${{ secrets.WEBAPP_URL }}
       SHORTY_SECRET: ${{ secrets.SHORTY_SECRET }}
       CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       WORKDIR: /mnt/shorty
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +61,7 @@ jobs:
           key: transkrypcja-${{ inputs.file_id }}
 
       - name: Programy systemowe
+        timeout-minutes: 10
         run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg && (sudo apt-get install -y -q fonts-montserrat || true)
 
       - uses: actions/setup-python@v5
