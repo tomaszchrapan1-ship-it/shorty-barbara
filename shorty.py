@@ -500,6 +500,86 @@ def _sciezka_twarzy(probki, n, indeks, zastepcza):
     return np.interp(np.arange(n), [p[0] for p in pk], [p[1] for p in pk])
 
 
+_kaskady = {}
+
+
+def ocena_usmiechu(klatka):
+    """Ocena kadru na okładkę: uśmiech (siła wykrycia), otwarte oczy, ostrość, wielkość twarzy. 0 = brak twarzy."""
+    import cv2
+    if not _kaskady:
+        for k, plik in (("twarz", "haarcascade_frontalface_default.xml"), ("usmiech", "haarcascade_smile.xml"),
+                        ("oko", "haarcascade_eye.xml")):
+            _kaskady[k] = cv2.CascadeClassifier(cv2.data.haarcascades + plik)
+    szary = cv2.cvtColor(cv2.resize(klatka, (540, 960)), cv2.COLOR_BGR2GRAY)
+    szary = cv2.equalizeHist(szary)
+    twarze = _kaskady["twarz"].detectMultiScale(szary, 1.1, 6, minSize=(110, 110))
+    if len(twarze) == 0:
+        return 0.0
+    x, y, w, h = max(twarze, key=lambda t: t[2] * t[3])
+    dol = szary[y + h // 2:y + h, x:x + w]
+    sila = 0
+    for prog in (15, 25, 35, 45):
+        if len(_kaskady["usmiech"].detectMultiScale(dol, 1.6, prog, minSize=(w // 4, h // 10))):
+            sila += 1
+    oczy = len(_kaskady["oko"].detectMultiScale(szary[y:y + h // 2, x:x + w], 1.1, 8, minSize=(w // 8, w // 8)))
+    ostrosc = cv2.Laplacian(szary[y:y + h, x:x + w], cv2.CV_64F).var()
+    return 0.1 + sila * 1.0 + (0.6 if oczy >= 2 else 0) + min(ostrosc / 400, 0.5) + w / 540 * 0.3
+
+
+def okladka_druk(baza_bgr, tytul):
+    """Okładka: kadr z Shorta + tytuł w stylu napisów (Montserrat Black, wersaliki, słowo kluczowe duże),
+    kolor dobrany do tła jak w napisach."""
+    import numpy as np
+    from PIL import Image
+    im = Image.fromarray(baza_bgr[..., ::-1]).convert("RGBA")
+    linie_t = [l for l in (tytul.get("linie") or []) if l]
+    akcent = (tytul.get("akcent") or "").strip()
+    slowa_t = [(s, False) for l in linie_t for s in l.split()] + [(s, True) for s in akcent.split()]
+    if not slowa_t:
+        return im.convert("RGB")
+    duze_r, male_r, szer_max, margines = 170, 84, 700, 50
+    linie, akt = [], []
+    for s, duze in slowa_t:
+        t = re.sub(r"[^\w%+\-–?!]", "", s).upper() or s.upper()
+        if duze:
+            if akt:
+                linie.append(akt)
+                akt = []
+            r = duze_r
+            while r > 80 and _szer(t, czcionka(DRUK_FONT, r)) > szer_max:
+                r -= 4
+            if linie and linie[-1][0][1] >= 80 and linie[-1][0][1] == r and \
+                    _szer(" ".join(x[0] for x in linie[-1]) + " " + t, czcionka(DRUK_FONT, r)) <= szer_max:
+                linie[-1].append((t, r))
+            else:
+                linie.append([(t, r)])
+        else:
+            if akt and _szer(" ".join(x[0] for x in akt) + " " + t, czcionka(DRUK_FONT, male_r)) > szer_max:
+                linie.append(akt)
+                akt = []
+            akt.append((t, male_r))
+    if akt:
+        linie.append(akt)
+    # wysokość bloku i kolor wg jasności tła w miejscu napisu
+    wys = sum(int((_bbox("ĄŻ", czcionka(DRUK_FONT, l[0][1]))[3] - _bbox("ĄŻ", czcionka(DRUK_FONT, l[0][1]))[1]) *
+                  (1.12 if l[0][1] > male_r else 1.3)) + 8 for l in linie)
+    y = int(min(max(DRUK_Y - 40, OUT_H * 0.46), OUT_H - 220 - wys))
+    obszar = np.asarray(im.convert("L"))[y:y + wys, OUT_W - margines - szer_max:OUT_W - margines]
+    ciemne = obszar.size and float((obszar > 150).mean()) > 0.2
+    for l in linie:
+        r = l[0][1]
+        f = czcionka(DRUK_FONT, r)
+        asc = _bbox("ĄŻ", f)
+        x = OUT_W - margines - _szer(" ".join(t for t, _ in l), f)
+        for t, _ in l:
+            obraz, m = _slowo_druk(t, r, ciemne)
+            b = _bbox(t, f)
+            im.alpha_composite(obraz, (int(x - m), int(y - m + (b[1] - asc[1]))))
+            x += _szer(t, f) + _szer(" ", f)
+        y += int((asc[3] - asc[1]) * (1.12 if r > male_r else 1.3)) + 8
+    return im.convert("RGB")
+
+
 def zmontuj(segment, warstwy, cel, zblizenia=(), zamrozenie=0.0, koniec_mowy=None):
     """Kadr 9:16 za twarzą + warstwy stylu (haczyk, grafiki, napisy). Zwraca czystą klatkę na okładkę (BGR)."""
     import cv2
@@ -538,6 +618,7 @@ def zmontuj(segment, warstwy, cel, zblizenia=(), zamrozenie=0.0, koniec_mowy=Non
         stdin=subprocess.PIPE)
     cap = cv2.VideoCapture(segment)
     i, baza_okl = 0, None
+    najlepsza_ocena, baza_usm = 0.0, None
     while True:
         ok, kl = cap.read()
         if not ok:
@@ -553,6 +634,10 @@ def zmontuj(segment, warstwy, cel, zblizenia=(), zamrozenie=0.0, koniec_mowy=Non
         twarz = ((fx[j] - l) * skala, (fy[j] - gora) * skala, fh[j] * skala)
         if i == i_okl:
             baza_okl = klatka.copy()
+        if i % max(1, int(fps / 2)) == 0 and 0.08 * n <= i <= 0.92 * n:  # co 0,5 s: szukanie uśmiechu na okładkę
+            ocena = ocena_usmiechu(klatka)
+            if ocena > najlepsza_ocena:
+                najlepsza_ocena, baza_usm = ocena, klatka.copy()
         z = _zoom(zblizenia, i / fps)
         if z > 1.001:  # zbliżenie z twarzą w górnej części kadru
             cw, ch = OUT_W / z, OUT_H / z
@@ -570,6 +655,9 @@ def zmontuj(segment, warstwy, cel, zblizenia=(), zamrozenie=0.0, koniec_mowy=Non
     ff.stdin.close()
     if ff.wait() != 0:
         raise RuntimeError("ffmpeg: błąd montażu")
+    if baza_usm is not None:
+        print(f"[okładka] kadr z uśmiechem (ocena {najlepsza_ocena:.2f})", flush=True)
+        return baza_usm
     return baza_okl
 
 
@@ -1930,8 +2018,11 @@ def zrob_shorta(src, f, nr, cel, slowa_wszystkie=None):
     tyt = f.get("okladka") or f.get("haczyk") or {"linie": [f.get("tytul", "")]}
     wariant = sum(map(ord, f.get("tytul", ""))) % 4
     sciezka = os.path.join(WORK, f"okladka{nr}.jpg")
-    okladka(baza, tyt, wariant).save(sciezka, quality=90)
-    print(f"[okładka] wariant {wariant}", flush=True)
+    if GRAFIKI:
+        okladka(baza, tyt, wariant).save(sciezka, quality=90)
+        print(f"[okładka] wariant {wariant}", flush=True)
+    else:  # tytuł w stylu napisów z Shorta
+        okladka_druk(baza, tyt).save(sciezka, quality=90)
     return sciezka
 
 
