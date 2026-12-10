@@ -147,6 +147,8 @@ Masz transkrypcję długiego nagrania: jedna osoba mówi do kamery. Kanał: {opi
 
 Wybierz od {ile_min} do {ile_max} najlepszych fragmentów na osobne Shorty. Zasady:
 - każdy fragment trwa od {dl_min} do {dl_max} sekund;
+- KONIEC = PUENTA: fragment musi kończyć się puentą – mocnym, zamykającym zdaniem (wniosek, zaskakujące
+  podsumowanie, rada, żart); widz ma poczuć „aha”; jeśli w wątku nie ma puenty, wybierz inny fragment;
 - POCZĄTEK: pierwsze zdanie rozpoczyna myśl i jest zrozumiałe bez wcześniejszych zdań (żadnych odniesień wstecz:
   „to”, „tego”, „właśnie”, „i”, „a”, „ale”, „więc”, „no i”, „czyli”, „jak mówiłam”); najlepiej mocne zdanie
   (pytanie, zaskakujące stwierdzenie, teza); start dokładnie na początku tego zdania;
@@ -361,7 +363,7 @@ def weryfikuj_granice(f, slowa, ust, dlugosc):
                   f"- pierwsze zdanie otwierało myśl i było zrozumiałe bez wcześniejszych (bez „to”, „tego”, „i”, „a”, "
                   f"„ale”, „więc”, „czyli”, „właśnie” na początku i bez odniesień do czegoś, czego widz nie słyszał), "
                   f"najlepiej mocne: pytanie, teza, zaskoczenie;\n"
-                  f"- ostatnie zdanie domykało myśl: wniosek, puenta albo rada; nie zapowiedź, nie „ale…”, nie środek "
+                  f"- ostatnie zdanie MUSI być puentą domykającą myśl: wniosek, zaskakujące podsumowanie albo rada; nie zapowiedź, nie „ale…”, nie środek "
                   f"wyliczenia; po nim w nagraniu zaczyna się nowy wątek albo dygresja;\n"
                   f"- całość trwała od 12 do {int(ust['dl_max']) + 8} s (najlepiej {ust['dl_min']}–{ust['dl_max']} s); "
                   f"dobry początek i koniec są ważniejsze niż długość;\n"
@@ -569,6 +571,8 @@ POMARANCZ = (240, 150, 12)
 KREM = (252, 246, 232)
 BIALY = (255, 255, 255)
 
+GRAFIKI = False       # grafiki, haczyk i maskotka – na razie wyłączone (decyzja z 10.12)
+ZBLIZENIA = False     # kamera stoi, bez zbliżeń
 HOOK_S = 3.0          # jak długo widać tytuł-haczyk na początku
 NAPISY_Y = 1300       # środek etykiety z napisem (ok. 68% wysokości, jak w rolkach referencyjnych)
 NAPIS_ROZMIAR = 116
@@ -828,6 +832,94 @@ def frazy(slowa, start, koniec):
 
 
 ZOLTY = (255, 212, 38)
+
+# Napisy drukowane (jak w Shortach Hannah Fry): białe grube wersaliki z cieniem, słowo pojawia się w chwili
+# wymówienia, słowa układają się w pionowy blok wyrównany do lewej (na prawo od środka kadru); w każdej grupie
+# jedno słowo kluczowe jest duże, reszta mała; po grupie 3–5 słów blok znika i zaczyna się następny.
+DRUK_X = 560          # lewa krawędź bloku
+DRUK_Y = 930          # górna krawędź bloku
+DRUK_SZER = 490       # maks. szerokość bloku
+DRUK_DUZE = 150
+DRUK_MALE = 60
+STOP = set("""a aby ale albo ani bo by być był była było co czy dla do go i ich im ja jak jako je jego jej jest
+już ją ma mi mnie może mu na nam nas nawet nie nim no o od on ona one oni po pod przez przy się są ta tak także
+tam te tego tej ten to tu tutaj tym tę u w we wie z za ze że żeby czyli więc też jeszcze tylko bardzo mam masz""".split())
+
+
+def _slowo_druk(tekst, rozmiar):
+    """Białe słowo wersalikami z miękkim cieniem (RGBA)."""
+    from PIL import Image, ImageDraw, ImageFilter
+    f = czcionka("black", rozmiar)
+    b = _bbox(tekst, f)
+    m = 20
+    obrys = max(3, rozmiar // 24)  # ciemny obrys: biały tekst czytelny także na białej bluzce
+    im = Image.new("RGBA", (b[2] - b[0] + 2 * m, b[3] - b[1] + 2 * m), (0, 0, 0, 0))
+    ImageDraw.Draw(im).text((m - b[0] + 3, m - b[1] + 5), tekst, font=f, fill=(0, 0, 0, 170),
+                            stroke_width=obrys + 2, stroke_fill=(0, 0, 0, 170))
+    im = im.filter(ImageFilter.GaussianBlur(6))
+    ImageDraw.Draw(im).text((m - b[0], m - b[1]), tekst, font=f, fill=BIALY + (255,),
+                            stroke_width=obrys, stroke_fill=(20, 20, 20, 230))
+    return im, m
+
+
+def napisy_druk(slowa, start, koniec, D):
+    grupy, g = [], []
+    for i, w in enumerate(slowa):
+        if g and (len(g) >= 5 or w["s"] - g[-1]["e"] > 0.45 or re.search(r"[.!?…]$", g[-1]["w"])
+                  or (re.search(r"[,:;]$", g[-1]["w"]) and len(g) >= 2)):
+            grupy.append(g)
+            g = []
+        g.append(w)
+    if g:
+        grupy.append(g)
+    out = []
+    for gi, g in enumerate(grupy):
+        teksty = [re.sub(r"[^\w%+\-–?!]", "", w["w"]).upper() or w["w"].upper() for w in g]
+        czyste = [re.sub(r"[^\w]", "", w["w"]).lower() for w in g]
+        # słowo kluczowe: liczba albo pierwsze słowo treściowe (≥ 4 litery, spoza listy krótkich słów)
+        duze = next((i for i, c in enumerate(czyste) if any(ch.isdigit() for ch in c)), None)
+        if duze is None:
+            duze = next((i for i, c in enumerate(czyste) if len(c) >= 4 and c not in STOP), None)
+        if duze is None:
+            duze = max(range(len(g)), key=lambda i: len(czyste[i]))
+        # układ: duże słowo w osobnej linii, małe łączone w linie do szerokości bloku
+        linie, akt = [], []
+        for i, t in enumerate(teksty):
+            if i == duze:
+                if akt:
+                    linie.append(akt)
+                    akt = []
+                rozm = DRUK_DUZE
+                while rozm > 70 and _szer(t, czcionka("black", rozm)) > DRUK_SZER:
+                    rozm -= 4
+                linie.append([(i, t, rozm)])
+            else:
+                prob = " ".join(x[1] for x in akt + [(i, t, 0)])
+                if akt and _szer(prob, czcionka("black", DRUK_MALE)) > DRUK_SZER:
+                    linie.append(akt)
+                    akt = []
+                akt.append((i, t, DRUK_MALE))
+        if akt:
+            linie.append(akt)
+        koniec_g = grupy[gi + 1][0]["s"] if gi + 1 < len(grupy) else koniec
+        koniec_g = min(koniec_g if koniec_g - g[-1]["e"] < 0.7 else g[-1]["e"] + 0.5, koniec) - start
+        y = DRUK_Y
+        for l in linie:
+            rozm = l[0][2]
+            f = czcionka("black", rozm)
+            asc = _bbox("ĄŻ", f)
+            wys_l = asc[3] - asc[1]
+            x = DRUK_X
+            for i, t, _ in l:
+                im, m = _slowo_druk(t, rozm)
+                b = _bbox(t, f)
+                od = max(0.0, g[i]["s"] - start)
+                lay = warstwa(im, x - m, y - m + (b[1] - asc[1]), od, max(od + 0.1, min(koniec_g, D)), "druk")
+                lay["bez_wej"] = True
+                out.append(lay)
+                x += _szer(t, f) + _szer(" ", f)
+            y += int(wys_l * (1.12 if rozm == l[0][2] and rozm > DRUK_MALE else 1.3)) + 6
+    return out
 
 
 def napis_warstwy(slowa, od, do, start):
@@ -1285,6 +1377,9 @@ def czas_kotwicy(kotwica, slowa):
 
 def zaplanuj_warstwy(f, D):
     """Wszystkie warstwy Shorta: haczyk, grafiki z planu AI, napisy (bez kolizji)."""
+    if not GRAFIKI:  # tylko napisy drukowane (styl Hannah Fry)
+        f["_zajete"] = []
+        return napisy_druk(f["slowa"], f["start"], f["koniec"], D)
     warstwy = haczyk_warstwy(f.get("haczyk") or {"linie": [f.get("tytul", "")]}, D)
     for x in warstwy:
         x["grupa"] = "haczyk"
@@ -1320,6 +1415,8 @@ def zaplanuj_warstwy(f, D):
 def zaplanuj_zblizenia(f, D):
     """Jedno płynne zbliżenie na twarz w najważniejszym momencie (wskazanym przez AI), nigdy razem z grafiką.
     Zwraca listę [(od, do, poziom)] względem początku Shorta."""
+    if not ZBLIZENIA:
+        return []
     zajete = [(0.0, HOOK_S)] + list(f.get("_zajete") or [])
     rel = [(w["s"] - f["start"], w["e"] - f["start"], w["w"]) for w in f["slowa"]]
 
