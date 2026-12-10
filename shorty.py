@@ -478,7 +478,7 @@ def _sciezka_twarzy(probki, n, indeks, zastepcza):
     return np.interp(np.arange(n), [p[0] for p in pk], [p[1] for p in pk])
 
 
-def zmontuj(segment, warstwy, cel, zblizenia=(), zamrozenie=0.0):
+def zmontuj(segment, warstwy, cel, zblizenia=(), zamrozenie=0.0, koniec_mowy=None):
     """Kadr 9:16 za twarzą + warstwy stylu (haczyk, grafiki, napisy). Zwraca czystą klatkę na okładkę (BGR)."""
     import cv2
     import numpy as np
@@ -509,7 +509,8 @@ def zmontuj(segment, warstwy, cel, zblizenia=(), zamrozenie=0.0):
         "ffmpeg", "-y", "-v", "error",
         "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{OUT_W}x{OUT_H}", "-r", f"{fps:.5f}", "-i", "-",
         "-i", segment, "-map", "0:v", "-map", "1:a?",
-        "-af", f"loudnorm=I=-14:TP=-1.5:LRA=11,apad,afade=t=out:st={max(0, D - 0.8):.3f}:d=0.8", "-t", f"{D:.3f}",
+        "-af", f"loudnorm=I=-14:TP=-1.5:LRA=11,apad,afade=t=out:st={max(0, min(D - 0.8, koniec_mowy if koniec_mowy else D)):.3f}:d=0.3",
+        "-t", f"{D:.3f}",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", cel],
         stdin=subprocess.PIPE)
@@ -846,19 +847,21 @@ już ją ma mi mnie może mu na nam nas nawet nie nim no o od on ona one oni po 
 tam te tego tej ten to tu tutaj tym tę u w we wie z za ze że żeby czyli więc też jeszcze tylko bardzo mam masz""".split())
 
 
-def _slowo_druk(tekst, rozmiar):
-    """Białe słowo wersalikami z miękkim cieniem (RGBA)."""
+def _slowo_druk(tekst, rozmiar, ciemne=False):
+    """Słowo wersalikami: białe z miękkim cieniem (na ciemne tło) albo granatowe z jasną poświatą (na jasne tło)."""
     from PIL import Image, ImageDraw, ImageFilter
     f = czcionka("black", rozmiar)
     b = _bbox(tekst, f)
     m = 20
-    obrys = max(3, rozmiar // 24)  # ciemny obrys: biały tekst czytelny także na białej bluzce
     im = Image.new("RGBA", (b[2] - b[0] + 2 * m, b[3] - b[1] + 2 * m), (0, 0, 0, 0))
-    ImageDraw.Draw(im).text((m - b[0] + 3, m - b[1] + 5), tekst, font=f, fill=(0, 0, 0, 170),
-                            stroke_width=obrys + 2, stroke_fill=(0, 0, 0, 170))
-    im = im.filter(ImageFilter.GaussianBlur(6))
-    ImageDraw.Draw(im).text((m - b[0], m - b[1]), tekst, font=f, fill=BIALY + (255,),
-                            stroke_width=obrys, stroke_fill=(20, 20, 20, 230))
+    if ciemne:
+        ImageDraw.Draw(im).text((m - b[0], m - b[1]), tekst, font=f, fill=(255, 255, 255, 90))
+        im = im.filter(ImageFilter.GaussianBlur(7))
+        ImageDraw.Draw(im).text((m - b[0], m - b[1]), tekst, font=f, fill=GRANAT + (255,))
+    else:
+        ImageDraw.Draw(im).text((m - b[0] + 2, m - b[1] + 4), tekst, font=f, fill=(0, 0, 0, 120))
+        im = im.filter(ImageFilter.GaussianBlur(6))
+        ImageDraw.Draw(im).text((m - b[0], m - b[1]), tekst, font=f, fill=BIALY + (255,))
     return im, m
 
 
@@ -904,6 +907,7 @@ def napisy_druk(slowa, start, koniec, D):
         koniec_g = grupy[gi + 1][0]["s"] if gi + 1 < len(grupy) else koniec
         koniec_g = min(koniec_g if koniec_g - g[-1]["e"] < 0.7 else g[-1]["e"] + 0.5, koniec) - start
         y = DRUK_Y
+        stan = {"boxy": []}  # wspólny dla grupy: kolor dobierany do jasności tła pod słowami
         for l in linie:
             rozm = l[0][2]
             f = czcionka("black", rozm)
@@ -916,6 +920,9 @@ def napisy_druk(slowa, start, koniec, D):
                 od = max(0.0, g[i]["s"] - start)
                 lay = warstwa(im, x - m, y - m + (b[1] - asc[1]), od, max(od + 0.1, min(koniec_g, D)), "druk")
                 lay["bez_wej"] = True
+                lay["img_ciemne"] = _slowo_druk(t, rozm, True)[0]
+                lay["stan"] = stan
+                stan["boxy"].append((lay["x"] + m, lay["y"] + m, lay["x"] + im.width - m, lay["y"] + im.height - m))
                 out.append(lay)
                 x += _szer(t, f) + _szer(" ", f)
             y += int(wys_l * (1.12 if rozm == l[0][2] and rozm > DRUK_MALE else 1.3)) + 6
@@ -1492,6 +1499,9 @@ def _przygotuj(warstwy):
             a = np.asarray(x["img"], dtype=np.float32)
             x["rgb"] = a[..., [2, 1, 0]].copy()  # BGR jak w OpenCV
             x["a"] = a[..., 3:4] / 255.0
+        if x.get("img_ciemne") is not None:
+            b = np.asarray(x.pop("img_ciemne"), dtype=np.float32)
+            x["rgb_c"], x["a_c"] = b[..., [2, 1, 0]].copy(), b[..., 3:4] / 255.0
         if x.get("klatki_img"):
             x["klatki"] = []
             for k in x.pop("klatki_img"):
@@ -1540,6 +1550,17 @@ def nalozenia(kl, t, warstwy, twarz):
             obsz[:] = obsz * (1 - pierscien * k) + np.array(POMARANCZ[::-1], np.float32) * pierscien * k
             continue
         rgb, a = x["rgb"], x["a"] * k
+        if "stan" in x:  # napisy drukowane: kolor wg jasności tła pod całą grupą (raz na grupę)
+            st = x["stan"]
+            if "ciemne" not in st:
+                jas = []
+                for x0b, y0b, x1b, y1b in st["boxy"]:
+                    obsz_b = kl[max(0, int(y0b)):min(OUT_H, int(y1b)), max(0, int(x0b)):min(OUT_W, int(x1b))]
+                    if obsz_b.size:
+                        jas.append(float((obsz_b[..., 2] * 0.299 + obsz_b[..., 1] * 0.587 + obsz_b[..., 0] * 0.114).mean()))
+                st["ciemne"] = bool(jas) and sum(jas) / len(jas) > 150
+            if st["ciemne"]:
+                rgb, a = x["rgb_c"], x["a_c"] * k
         if x.get("klatki"):  # rysowanie: ok. 0,22 s na etap
             ki = min(len(x["klatki"]) - 1, int((t - x["od"]) / 0.22))
             rgb, a = x["klatki"][ki][0], x["klatki"][ki][1] * k
@@ -1695,7 +1716,8 @@ def zrob_shorta(src, f, nr, cel, slowa_wszystkie=None):
     wytnij_segment(src, f["start"], f["koniec"], seg)
     D = f["koniec"] - f["start"]
     warstwy = zaplanuj_warstwy(f, D)
-    baza = zmontuj(seg, warstwy, cel, zaplanuj_zblizenia(f, D), zamr)
+    # dźwięk gaśnie zaraz po ostatnim słowie – bez początku następnego zdania w ciszy na końcu
+    baza = zmontuj(seg, warstwy, cel, zaplanuj_zblizenia(f, D), zamr, ost - f["start"] + 0.12)
     os.remove(seg)
     if baza is None:
         return None
