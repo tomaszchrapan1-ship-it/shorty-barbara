@@ -197,6 +197,11 @@ Do każdego fragmentu napisz (język: {jezyk}):
   każda grafika ma "kotwica": 2–5 kolejnych słów DOSŁOWNIE z transkrypcji, w chwili których grafika ma się pojawić;
   PIERWSZA grafika ma się pojawić między 4. a 9. sekundą Shorta (wybierz do niej pierwszą pasującą myśl, np. hasło
   lub liczbę), kolejne co 5–10 s; nie w ostatnich 4 s; co najmniej 2 s odstępu; teksty krótkie, po polsku, bez emotek;
+- "kolaze": 2–4 rzeczy, które pokażemy jako zdjęcie wycięte z gazety u dołu ekranu w chwili, gdy o nich mowa:
+  przedmiot, zwierzę, jedzenie, miejsce, postać, symbol (np. „logo” → kartka z odręcznym szkicem znaku; marka →
+  jej typowy produkt BEZ logotypu i napisów); każda ma "kotwica" (1–4 kolejne słowa DOSŁOWNIE z transkrypcji)
+  i "prompt_en" (krótki angielski opis JEDNEGO obiektu do zdjęcia, np. "a red stapler", bez tekstu i logotypów);
+  rozłóż je w całym fragmencie, co najmniej 5 s odstępu, nie w pierwszych 2 s;
 - "zblizenia": 1–2 propozycje (użyte zostanie jedno) najważniejszego momentu na płynne zbliżenie kamery na twarz:
   najmocniejsze stwierdzenie albo zaskoczenie w środku fragmentu; każde to "kotwica": 1–4 kolejne słowa DOSŁOWNIE
   z transkrypcji; moment BEZ grafiki (zbliżenie i grafika nigdy jednocześnie).
@@ -231,6 +236,9 @@ NARZEDZIE = {
                     "elementy": {"type": "array", "items": {"type": "object", "properties": {
                         "nazwa": {"type": "string"}, "ikona": {"type": "string"}}, "required": ["nazwa"]}}},
                     "required": ["typ", "kotwica"]}},
+                "kolaze": {"type": "array", "items": {"type": "object", "properties": {
+                    "kotwica": {"type": "string"}, "prompt_en": {"type": "string"}},
+                    "required": ["kotwica", "prompt_en"]}},
                 "zblizenia": {"type": "array", "items": {"type": "object", "properties": {
                     "kotwica": {"type": "string"}}, "required": ["kotwica"]}}},
             "required": ["start", "end", "tytul", "opis", "hashtagi", "uzasadnienie", "haczyk", "okladka", "grafiki",
@@ -574,6 +582,9 @@ BIALY = (255, 255, 255)
 
 GRAFIKI = False       # grafiki, haczyk i maskotka – na razie wyłączone (decyzja z 10.12)
 ZBLIZENIA = False     # kamera stoi, bez zbliżeń
+KOLAZE = True         # wycinanki jak z gazety u dołu ekranu (zdjęcia z Gemini)
+MODELE_OBRAZOW = [m for m in [os.environ.get("GEMINI_IMAGE_MODEL", "")] if m] + [
+    "gemini-3.1-flash-image", "gemini-3.1-flash-lite-image", "gemini-2.5-flash-image"]
 HOOK_S = 3.0          # jak długo widać tytuł-haczyk na początku
 NAPISY_Y = 1300       # środek etykiety z napisem (ok. 68% wysokości, jak w rolkach referencyjnych)
 NAPIS_ROZMIAR = 116
@@ -848,6 +859,121 @@ DRUK_FONT = "gruby"   # Montserrat Black – gruby krój
 STOP = set("""a aby ale albo ani bo by być był była było co czy dla do go i ich im ja jak jako je jego jej jest
 już ją ma mi mnie może mu na nam nas nawet nie nim no o od on ona one oni po pod przez przy się są ta tak także
 tam te tego tej ten to tu tutaj tym tę u w we wie z za ze że żeby czyli więc też jeszcze tylko bardzo mam masz""".split())
+
+
+KOLAZ_PROMPT = ("Product-style photograph of {opis}. One single object, centered, fully visible with some margin, "
+                "on a plain pure white background (#FFFFFF), soft natural light, realistic colors, no text, no letters, "
+                "no logos, no watermark, no shadow on the background.")
+
+
+def obraz_gemini(opis):
+    """Zdjęcie obiektu na białym tle z Gemini (PNG w bajtach) albo None."""
+    import base64
+    klucz = os.environ.get("GEMINI_API_KEY")
+    if not klucz:
+        print("[kolaż] brak GEMINI_API_KEY – wycinanki pominięte", flush=True)
+        return None
+    for model in MODELE_OBRAZOW:
+        try:
+            r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                              headers={"x-goog-api-key": klucz, "content-type": "application/json"}, timeout=180,
+                              data=json.dumps({"contents": [{"parts": [{"text": KOLAZ_PROMPT.format(opis=opis)}]}],
+                                               "generationConfig": {"responseModalities": ["IMAGE"],
+                                                                    "imageConfig": {"aspectRatio": "1:1"}}}))
+            if r.status_code != 200:
+                print(f"[kolaż] {model}: {r.status_code} {r.text[:160]}", flush=True)
+                continue
+            for c in r.json().get("candidates", []):
+                for p in (c.get("content") or {}).get("parts", []):
+                    d = p.get("inlineData") or p.get("inline_data")
+                    if d and d.get("data"):
+                        return base64.b64decode(d["data"])
+            print(f"[kolaż] {model}: brak obrazu w odpowiedzi", flush=True)
+        except Exception as e:
+            print(f"[kolaż] {model}: {e}", flush=True)
+    return None
+
+
+def wycinanka(png, ziarno=0, max_w=760, max_h=680):
+    """Obiekt wycięty z białego tła, z białym postrzępionym brzegiem papieru, cieniem i lekkim obrotem (RGBA)."""
+    import io
+    import numpy as np
+    import cv2
+    from PIL import Image
+    rng = np.random.default_rng(ziarno)
+    im = np.array(Image.open(io.BytesIO(png)).convert("RGB"))
+    h, w = im.shape[:2]
+    jasne = (im.min(axis=2) > 232).astype(np.uint8)
+    tlo = np.zeros((h + 2, w + 2), np.uint8)
+    zalew = jasne.copy()
+    for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1), (w // 2, 0), (w // 2, h - 1), (0, h // 2), (w - 1, h // 2)]:
+        if zalew[y, x] == 1:
+            cv2.floodFill(zalew, tlo, (x, y), 2)
+    obiekt = (zalew != 2).astype(np.uint8)
+    obiekt = cv2.morphologyEx(obiekt, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(obiekt)
+    if n <= 1:
+        return None
+    duze = [i for i in range(1, n) if st[i, cv2.CC_STAT_AREA] > 0.02 * h * w]
+    obiekt = np.isin(lab, duze).astype(np.uint8) if duze else (lab == 1 + int(np.argmax(st[1:, 4]))).astype(np.uint8)
+    if obiekt.sum() < 0.03 * h * w:
+        return None
+    # postrzępiony brzeg papieru: odległość od obiektu + szum
+    pad = 40
+    obiekt = np.pad(obiekt, pad)
+    im = np.pad(im, ((pad, pad), (pad, pad), (0, 0)), constant_values=255)
+    H, W = obiekt.shape
+    odl = cv2.distanceTransform((1 - obiekt).astype(np.uint8), cv2.DIST_L2, 5)
+    szum = cv2.GaussianBlur(rng.uniform(0, 1, (H // 6 + 1, W // 6 + 1)).astype(np.float32), (0, 0), 1.2)
+    szum = cv2.resize(szum, (W, H))
+    drobny = rng.uniform(0, 1, (H, W)).astype(np.float32)
+    brzeg = (odl < 10 + 12 * szum + 3 * drobny).astype(np.float32)
+    papier = np.dstack([np.full((H, W), c, np.float32) for c in (250, 248, 243)])
+    rgb = np.where(obiekt[..., None] == 1, im.astype(np.float32), papier)
+    alfa = np.clip(brzeg + obiekt, 0, 1)
+    ys, xs = np.where(alfa > 0)
+    rgb, alfa = rgb[ys.min():ys.max() + 1, xs.min():xs.max() + 1], alfa[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    wyc = Image.fromarray(np.dstack([rgb, alfa * 255]).astype(np.uint8), "RGBA")
+    skala = min(max_w / wyc.width, max_h / wyc.height)
+    wyc = wyc.resize((int(wyc.width * skala), int(wyc.height * skala)), Image.LANCZOS)
+    wyc = wyc.rotate(float(rng.uniform(-7, 7)), expand=True, resample=Image.BICUBIC)
+    # cień pod wycinanką
+    from PIL import ImageFilter
+    cien = Image.new("RGBA", (wyc.width + 60, wyc.height + 60), (0, 0, 0, 0))
+    a = wyc.getchannel("A").point(lambda v: int(v * 0.45))
+    cien.paste(Image.new("RGBA", wyc.size, (0, 0, 0, 255)), (34, 38), a)
+    cien = cien.filter(ImageFilter.GaussianBlur(12))
+    cien.alpha_composite(wyc, (20, 20))
+    return cien
+
+
+def kolaze_warstwy(f, D):
+    """Wycinanki u dołu ekranu w chwili, gdy pada słowo-kotwica."""
+    out, ostatni = [], -10.0
+    for nr, k in enumerate(f.get("kolaze") or []):
+        t = czas_kotwicy(k.get("kotwica"), f["slowa"])
+        if t is None or not (k.get("prompt_en") or "").strip():
+            print(f"[kolaż] pominięty (nie znaleziono cytatu): {k.get('kotwica')}", flush=True)
+            continue
+        od = max(t - f["start"] - 0.1, 1.5)
+        if od < ostatni + 4.0 or od > D - 2.0:
+            print(f"[kolaż] pominięty (za blisko innego lub końca): {k.get('kotwica')}", flush=True)
+            continue
+        png = obraz_gemini(k["prompt_en"].strip())
+        wyc = wycinanka(png, nr) if png else None
+        if wyc is None:
+            print(f"[kolaż] pominięty (brak obrazu): {k['prompt_en']}", flush=True)
+            continue
+        do = min(od + 3.0, D - 0.3)
+        srodek_x = [OUT_W * 0.42, OUT_W * 0.5, OUT_W * 0.36][nr % 3]
+        x = int(min(max(srodek_x - wyc.width / 2, -40), OUT_W - wyc.width + 40))
+        y = OUT_H - wyc.height + 60  # dół wycinanki lekko poza kadrem, jak w przykładzie
+        lay = warstwa(wyc, x, y, od, do, "z_dolu")
+        lay["bez_wej"] = lay["bez_wyj"] = True
+        out.append(lay)
+        ostatni = od
+        print(f"[kolaż] {od:.1f}–{do:.1f} s: {k['prompt_en']}", flush=True)
+    return out
 
 
 def _slowo_druk(tekst, rozmiar, ciemne=False):
@@ -1391,9 +1517,9 @@ def czas_kotwicy(kotwica, slowa):
 
 def zaplanuj_warstwy(f, D):
     """Wszystkie warstwy Shorta: haczyk, grafiki z planu AI, napisy (bez kolizji)."""
-    if not GRAFIKI:  # tylko napisy drukowane (styl Hannah Fry)
+    if not GRAFIKI:  # napisy drukowane (styl Hannah Fry) + wycinanki u dołu
         f["_zajete"] = []
-        return napisy_druk(f["slowa"], f["start"], f["koniec"], D)
+        return (kolaze_warstwy(f, D) if KOLAZE else []) + napisy_druk(f["slowa"], f["start"], f["koniec"], D)
     warstwy = haczyk_warstwy(f.get("haczyk") or {"linie": [f.get("tytul", "")]}, D)
     for x in warstwy:
         x["grupa"] = "haczyk"
@@ -1572,6 +1698,11 @@ def nalozenia(kl, t, warstwy, twarz):
             ki = min(len(x["klatki"]) - 1, int((t - x["od"]) / 0.22))
             rgb, a = x["klatki"][ki][0], x["klatki"][ki][1] * k
         dy = int((1 - k) * 40) if x["anim"] in ("pop", "slide") and t - x["od"] < 0.3 else 0
+        if x["anim"] == "z_dolu":  # wycinanka wjeżdża od dołu z lekkim odbiciem i zjeżdża na koniec
+            pw = min(1.0, (t - x["od"]) / 0.35)
+            pz = min(1.0, (x["do"] - t) / 0.3)
+            wjazd = 1 + 2.7 * (pw - 1) ** 3 + 1.7 * (pw - 1) ** 2  # easeOutBack
+            dy = int((1 - wjazd) * 520 + (1 - pz ** 0.5) * 700)
         if x["anim"] == "skok":  # Chico podskakuje przy wejściu
             import math
             dt = t - x["od"]
