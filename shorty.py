@@ -197,11 +197,13 @@ Do każdego fragmentu napisz (język: {jezyk}):
   każda grafika ma "kotwica": 2–5 kolejnych słów DOSŁOWNIE z transkrypcji, w chwili których grafika ma się pojawić;
   PIERWSZA grafika ma się pojawić między 4. a 9. sekundą Shorta (wybierz do niej pierwszą pasującą myśl, np. hasło
   lub liczbę), kolejne co 5–10 s; nie w ostatnich 4 s; co najmniej 2 s odstępu; teksty krótkie, po polsku, bez emotek;
-- "kolaze": 2–4 rzeczy, które pokażemy jako zdjęcie wycięte z gazety u dołu ekranu w chwili, gdy o nich mowa:
-  przedmiot, zwierzę, jedzenie, miejsce, postać, symbol (np. „logo” → kartka z odręcznym szkicem znaku; marka →
-  jej typowy produkt BEZ logotypu i napisów); każda ma "kotwica" (1–4 kolejne słowa DOSŁOWNIE z transkrypcji)
-  i "prompt_en" (krótki angielski opis JEDNEGO obiektu do zdjęcia, np. "a red stapler", bez tekstu i logotypów);
-  rozłóż je w całym fragmencie, co najmniej 5 s odstępu, nie w pierwszych 2 s;
+- "kolaze": 4–5 propozycji (użyjemy 2 w Shortach do 30 s, 3 w dłuższych) rzeczy, które pokażemy jako zdjęcie
+  wycięte z gazety w chwili, gdy o nich mowa; TYLKO pojedynczy, konkretny przedmiot, zwierzę, jedzenie albo postać,
+  rozpoznawalny od razu po samym kształcie (np. świnka-skarbonka, megafon, smartfon, filiżanka, puchar) – NIGDY
+  sceny, pomieszczenia, krajobrazy, widoki za oknem, tłum, abstrakcje ani rzeczy, które wymagają tła (marka → jej
+  typowy produkt BEZ logotypu); każda ma "kotwica" (1–4 kolejne słowa DOSŁOWNIE z transkrypcji) i "prompt_en"
+  (krótki angielski opis JEDNEGO obiektu, np. "a pink piggy bank"); rozłóż je równo w całym fragmencie,
+  nie w pierwszych 2 s;
 - "zblizenia": 1–2 propozycje (użyte zostanie jedno) najważniejszego momentu na płynne zbliżenie kamery na twarz:
   najmocniejsze stwierdzenie albo zaskoczenie w środku fragmentu; każde to "kotwica": 1–4 kolejne słowa DOSŁOWNIE
   z transkrypcji; moment BEZ grafiki (zbliżenie i grafika nigdy jednocześnie).
@@ -851,9 +853,10 @@ ZOLTY = (255, 212, 38)
 # jedno słowo kluczowe jest duże, reszta mała; po grupie 3–5 słów blok znika i zaczyna się następny.
 DRUK_STRONA = "prawa"  # blok po prawej stronie kadru, wyrównany do prawej (albo "lewa" – do lewej)
 DRUK_MARGINES = 50    # odstęp od krawędzi kadru
-DRUK_Y = 930          # górna krawędź bloku
+DRUK_Y = 880          # górna krawędź bloku (pod brodą)
+DRUK_DOL = 1215       # dolna granica bloku – nad głowicą mikrofonu
 DRUK_SZER = 600       # maks. szerokość bloku (słowa nigdy nie wychodzą poza kadr)
-DRUK_DUZE = 150
+DRUK_DUZE = 132
 DRUK_MALE = 66
 DRUK_FONT = "gruby"   # Montserrat Black – gruby krój
 STOP = set("""a aby ale albo ani bo by być był była było co czy dla do go i ich im ja jak jako je jego jej jest
@@ -861,9 +864,10 @@ już ją ma mi mnie może mu na nam nas nawet nie nim no o od on ona one oni po 
 tam te tego tej ten to tu tutaj tym tę u w we wie z za ze że żeby czyli więc też jeszcze tylko bardzo mam masz""".split())
 
 
-KOLAZ_PROMPT = ("Product-style photograph of {opis}. One single object, centered, fully visible with some margin, "
-                "on a plain pure white background (#FFFFFF), soft natural light, realistic colors, no text, no letters, "
-                "no logos, no watermark, no shadow on the background.")
+KOLAZ_PROMPT = ("Iconic product-style photograph of {opis}: one single object only, instantly recognizable by its "
+                "shape, shown in its most typical view, bold and saturated colors with strong contrast, centered and "
+                "fully visible with margin, isolated on a plain pure white background (#FFFFFF), no scene, no props, "
+                "no environment, no text, no letters, no logos, no watermark, no shadow on the background.")
 
 
 def obraz_gemini(opis):
@@ -916,7 +920,7 @@ def wycinanka(png, ziarno=0, max_w=760, max_h=680):
         return None
     duze = [i for i in range(1, n) if st[i, cv2.CC_STAT_AREA] > 0.02 * h * w]
     obiekt = np.isin(lab, duze).astype(np.uint8) if duze else (lab == 1 + int(np.argmax(st[1:, 4]))).astype(np.uint8)
-    if obiekt.sum() < 0.03 * h * w:
+    if obiekt.sum() < 0.03 * h * w or obiekt.sum() > 0.8 * h * w:  # pusto albo scena bez tła – nierozpoznawalne
         return None
     # postrzępiony brzeg papieru: odległość od obiektu + szum
     pad = 40
@@ -927,7 +931,7 @@ def wycinanka(png, ziarno=0, max_w=760, max_h=680):
     szum = cv2.GaussianBlur(rng.uniform(0, 1, (H // 6 + 1, W // 6 + 1)).astype(np.float32), (0, 0), 1.2)
     szum = cv2.resize(szum, (W, H))
     drobny = rng.uniform(0, 1, (H, W)).astype(np.float32)
-    brzeg = (odl < 10 + 12 * szum + 3 * drobny).astype(np.float32)
+    brzeg = (odl < 16 + 12 * szum + 3 * drobny).astype(np.float32)  # wyraźny biały brzeg odcina obiekt od tła
     papier = np.dstack([np.full((H, W), c, np.float32) for c in (250, 248, 243)])
     rgb = np.where(obiekt[..., None] == 1, im.astype(np.float32), papier)
     alfa = np.clip(brzeg + obiekt, 0, 1)
@@ -940,7 +944,7 @@ def wycinanka(png, ziarno=0, max_w=760, max_h=680):
     # cień pod wycinanką
     from PIL import ImageFilter
     cien = Image.new("RGBA", (wyc.width + 60, wyc.height + 60), (0, 0, 0, 0))
-    a = wyc.getchannel("A").point(lambda v: int(v * 0.45))
+    a = wyc.getchannel("A").point(lambda v: int(v * 0.6))
     cien.paste(Image.new("RGBA", wyc.size, (0, 0, 0, 255)), (34, 38), a)
     cien = cien.filter(ImageFilter.GaussianBlur(12))
     cien.alpha_composite(wyc, (20, 20))
@@ -948,31 +952,54 @@ def wycinanka(png, ziarno=0, max_w=760, max_h=680):
 
 
 def kolaze_warstwy(f, D):
-    """Wycinanki u dołu ekranu w chwili, gdy pada słowo-kotwica."""
-    out, ostatni = [], -10.0
-    for nr, k in enumerate(f.get("kolaze") or []):
+    """Wycinanki w chwili, gdy pada słowo-kotwica: 2 w Shortach do 30 s, 3 w dłuższych, rozłożone równo;
+    wjeżdżają losowo z lewej, z prawej albo od dołu."""
+    import random
+    ile = 2 if D <= 30 else 3
+    kand = []
+    for k in f.get("kolaze") or []:
         t = czas_kotwicy(k.get("kotwica"), f["slowa"])
         if t is None or not (k.get("prompt_en") or "").strip():
             print(f"[kolaż] pominięty (nie znaleziono cytatu): {k.get('kotwica')}", flush=True)
             continue
         od = max(t - f["start"] - 0.1, 1.5)
-        if od < ostatni + 4.0 or od > D - 2.0:
-            print(f"[kolaż] pominięty (za blisko innego lub końca): {k.get('kotwica')}", flush=True)
-            continue
-        png = obraz_gemini(k["prompt_en"].strip())
-        wyc = wycinanka(png, nr) if png else None
+        if od <= D - 3.0:
+            kand.append((od, k))
+    kand.sort(key=lambda x: x[0])
+    wybrane = []
+    for n in range(ile):  # najbliższy kandydat do równych odstępów, min. 3,5 s od pozostałych
+        cel = D * (n + 1) / (ile + 1)
+        wolne = [c for c in kand if c not in wybrane and all(abs(c[0] - w[0]) >= 3.5 for w in wybrane)]
+        if wolne:
+            wybrane.append(min(wolne, key=lambda c: abs(c[0] - cel)))
+    wybrane.sort(key=lambda x: x[0])
+    rnd = random.Random(sum(map(ord, f.get("tytul", ""))))
+    strony = rnd.sample(["dol", "lewa", "prawa"], 3)
+    out = []
+    for nr, (od, k) in enumerate(wybrane):
+        wyc = None
+        for prob in (k["prompt_en"].strip(), "a simple iconic " + k["prompt_en"].strip()):
+            png = obraz_gemini(prob)
+            wyc = wycinanka(png, nr) if png else None
+            if wyc is not None:
+                break
         if wyc is None:
-            print(f"[kolaż] pominięty (brak obrazu): {k['prompt_en']}", flush=True)
+            print(f"[kolaż] pominięty (brak rozpoznawalnego obrazu): {k['prompt_en']}", flush=True)
             continue
         do = min(od + 3.0, D - 0.3)
-        srodek_x = [OUT_W * 0.42, OUT_W * 0.5, OUT_W * 0.36][nr % 3]
-        x = int(min(max(srodek_x - wyc.width / 2, -40), OUT_W - wyc.width + 40))
-        y = OUT_H - wyc.height + 60  # dół wycinanki lekko poza kadrem, jak w przykładzie
-        lay = warstwa(wyc, x, y, od, do, "z_dolu")
+        strona = strony[nr % 3]
+        if strona == "dol":
+            x = int((OUT_W - wyc.width) / 2 - 60)
+        elif strona == "lewa":
+            x = -30
+        else:
+            x = OUT_W - wyc.width + 30
+        y = OUT_H - wyc.height + 60  # dół wycinanki lekko poza kadrem, pod napisami
+        lay = warstwa(wyc, x, max(DRUK_DOL - 40, y), od, do, "z_dolu" if strona == "dol" else "z_boku")
+        lay["strona"] = strona
         lay["bez_wej"] = lay["bez_wyj"] = True
         out.append(lay)
-        ostatni = od
-        print(f"[kolaż] {od:.1f}–{do:.1f} s: {k['prompt_en']}", flush=True)
+        print(f"[kolaż] {od:.1f}–{do:.1f} s ({strona}): {k['prompt_en']}", flush=True)
     return out
 
 
@@ -994,6 +1021,45 @@ def _slowo_druk(tekst, rozmiar, ciemne=False):
     return im, m
 
 
+def _uklad_druk(g):
+    """Układ grupy słów: lista linii [(indeks, TEKST, rozmiar)] i wysokość bloku w px."""
+    teksty = [re.sub(r"[^\w%+\-–?!]", "", w["w"]).upper() or w["w"].upper() for w in g]
+    czyste = [re.sub(r"[^\w]", "", w["w"]).lower() for w in g]
+    # słowo kluczowe: liczba albo pierwsze słowo treściowe (≥ 4 litery, spoza listy krótkich słów)
+    duze = next((i for i, c in enumerate(czyste) if any(ch.isdigit() for ch in c)), None)
+    if duze is None:
+        duze = next((i for i, c in enumerate(czyste) if len(c) >= 4 and c not in STOP), None)
+    if duze is None:
+        duze = max(range(len(g)), key=lambda i: len(czyste[i]))
+    linie, akt = [], []
+    for i, t in enumerate(teksty):
+        if i == duze:
+            if akt:
+                linie.append(akt)
+                akt = []
+            rozm = DRUK_DUZE
+            while rozm > 70 and _szer(t, czcionka(DRUK_FONT, rozm)) > DRUK_SZER:
+                rozm -= 4
+            linie.append([(i, t, rozm)])
+        else:
+            prob = " ".join(x[1] for x in akt + [(i, t, 0)])
+            if akt and _szer(prob, czcionka(DRUK_FONT, DRUK_MALE)) > DRUK_SZER:
+                linie.append(akt)
+                akt = []
+            rozm_m = DRUK_MALE
+            while rozm_m > 40 and _szer(t, czcionka(DRUK_FONT, rozm_m)) > DRUK_SZER:
+                rozm_m -= 4
+            akt.append((i, t, rozm_m))
+    if akt:
+        linie.append(akt)
+    wys = 0
+    for l in linie:
+        rozm = min(r for _, _, r in l)
+        asc = _bbox("ĄŻ", czcionka(DRUK_FONT, rozm))
+        wys += int((asc[3] - asc[1]) * (1.12 if rozm > DRUK_MALE else 1.3)) + 6
+    return linie, wys
+
+
 def napisy_druk(slowa, start, koniec, D):
     grupy, g = [], []
     for i, w in enumerate(slowa):
@@ -1004,38 +1070,19 @@ def napisy_druk(slowa, start, koniec, D):
         g.append(w)
     if g:
         grupy.append(g)
+    # blok musi się zmieścić między brodą a mikrofonem – za wysoką grupę dzielimy na kolejne bloki
+    podzielone = []
+    for g in grupy:
+        while g:
+            k = len(g)
+            while k > 1 and _uklad_druk(g[:k])[1] > DRUK_DOL - DRUK_Y:
+                k -= 1
+            podzielone.append(g[:k])
+            g = g[k:]
+    grupy = podzielone
     out = []
     for gi, g in enumerate(grupy):
-        teksty = [re.sub(r"[^\w%+\-–?!]", "", w["w"]).upper() or w["w"].upper() for w in g]
-        czyste = [re.sub(r"[^\w]", "", w["w"]).lower() for w in g]
-        # słowo kluczowe: liczba albo pierwsze słowo treściowe (≥ 4 litery, spoza listy krótkich słów)
-        duze = next((i for i, c in enumerate(czyste) if any(ch.isdigit() for ch in c)), None)
-        if duze is None:
-            duze = next((i for i, c in enumerate(czyste) if len(c) >= 4 and c not in STOP), None)
-        if duze is None:
-            duze = max(range(len(g)), key=lambda i: len(czyste[i]))
-        # układ: duże słowo w osobnej linii, małe łączone w linie do szerokości bloku
-        linie, akt = [], []
-        for i, t in enumerate(teksty):
-            if i == duze:
-                if akt:
-                    linie.append(akt)
-                    akt = []
-                rozm = DRUK_DUZE
-                while rozm > 70 and _szer(t, czcionka(DRUK_FONT, rozm)) > DRUK_SZER:
-                    rozm -= 4
-                linie.append([(i, t, rozm)])
-            else:
-                prob = " ".join(x[1] for x in akt + [(i, t, 0)])
-                if akt and _szer(prob, czcionka(DRUK_FONT, DRUK_MALE)) > DRUK_SZER:
-                    linie.append(akt)
-                    akt = []
-                rozm_m = DRUK_MALE
-                while rozm_m > 40 and _szer(t, czcionka(DRUK_FONT, rozm_m)) > DRUK_SZER:
-                    rozm_m -= 4
-                akt.append((i, t, rozm_m))
-        if akt:
-            linie.append(akt)
+        linie, _ = _uklad_druk(g)
         koniec_g = grupy[gi + 1][0]["s"] if gi + 1 < len(grupy) else koniec
         koniec_g = min(koniec_g if koniec_g - g[-1]["e"] < 0.7 else g[-1]["e"] + 0.5, koniec) - start
         y = DRUK_Y
@@ -1691,9 +1738,9 @@ def nalozenia(kl, t, warstwy, twarz):
                     obsz_b = kl[max(0, int(y0b)):min(OUT_H, int(y1b)), max(0, int(x0b)):min(OUT_W, int(x1b))]
                     if obsz_b.size:
                         lum = obsz_b[..., 2] * 0.299 + obsz_b[..., 1] * 0.587 + obsz_b[..., 0] * 0.114
-                        jas.append(float((lum > 165).mean()))
+                        jas.append(float((lum > 150).mean()))
                 # granat, gdy pod słowami jest sporo jasnych miejsc (np. biała bluzka) – biel by tam zginęła
-                st["ciemne"] = bool(jas) and sum(jas) / len(jas) > 0.3
+                st["ciemne"] = bool(jas) and sum(jas) / len(jas) > 0.2
             if st["ciemne"]:
                 rgb, a = x["rgb_c"], x["a_c"] * k
         if x.get("klatki"):  # rysowanie: ok. 0,22 s na etap
@@ -1705,6 +1752,13 @@ def nalozenia(kl, t, warstwy, twarz):
             pz = min(1.0, (x["do"] - t) / 0.3)
             wjazd = 1 + 2.7 * (pw - 1) ** 3 + 1.7 * (pw - 1) ** 2  # easeOutBack
             dy = int((1 - wjazd) * 520 + (1 - pz ** 0.5) * 700)
+        dx = 0
+        if x["anim"] == "z_boku":  # wycinanka wjeżdża z boku z lekkim odbiciem i wyjeżdża tą samą stroną
+            pw = min(1.0, (t - x["od"]) / 0.35)
+            pz = min(1.0, (x["do"] - t) / 0.3)
+            wjazd = 1 + 2.7 * (pw - 1) ** 3 + 1.7 * (pw - 1) ** 2
+            przes = int((1 - wjazd) * 700 + (1 - pz ** 0.5) * 900)
+            dx = -przes if x.get("strona") == "lewa" else przes
         if x["anim"] == "skok":  # Chico podskakuje przy wejściu
             import math
             dt = t - x["od"]
@@ -1714,7 +1768,7 @@ def nalozenia(kl, t, warstwy, twarz):
             post = 1 - (1 - post) ** 3
             kol = np.clip((np.arange(rgb.shape[1]) - post * rgb.shape[1]) / -25.0, 0, 1)[None, :, None]
             a = x["a"] * kol * min(1.0, (x["do"] - t) / 0.25)
-        y0, x0 = x["y"] + dy, x["x"]
+        y0, x0 = x["y"] + dy, x["x"] + dx
         y1, x1 = min(OUT_H, y0 + rgb.shape[0]), min(OUT_W, x0 + rgb.shape[1])
         sy, sx = max(0, -y0), max(0, -x0)
         y0, x0 = max(0, y0), max(0, x0)
