@@ -280,6 +280,18 @@ def wybierz_fragmenty(segmenty, ust, dopisek=""):
             except ValueError:
                 wejscie = {}
         propozycje = wejscie.get("shorty") or []
+        if isinstance(propozycje, str):  # model czasem oddaje listę jako tekst JSON
+            try:
+                propozycje = json.loads(propozycje)
+            except ValueError:
+                m = re.search(r"\[.*\]", propozycje, re.S)
+                try:
+                    propozycje = json.loads(m.group(0)) if m else []
+                except ValueError:
+                    propozycje = []
+        if isinstance(propozycje, dict):
+            propozycje = [propozycje]
+        propozycje = [p for p in propozycje if isinstance(p, dict) and "start" in p and "end" in p]
         print(f"[info] propozycji AI: {len(propozycje)} (stop: {odp.get('stop_reason')})", flush=True)
         if propozycje:
             return propozycje
@@ -2007,39 +2019,51 @@ def main():
     if tryb == "popraw":
         poprawki = json.loads(os.environ.get("POPRAWKI") or "[]")
         wyniki = []
+        bledy = []
         for nr, p in enumerate(poprawki, 1):
-            etap(f"Poprawka {nr}/{len(poprawki)}: wybór końca")
-            od, do = float(p["od"]), float(p["do"])
-            okno = [sg for sg in segmenty if sg["e"] >= od - 15 and sg["s"] <= do + 40]
-            ust1 = dict(ust, ile_min=1, ile_max=1)
-            dopisek = (f"\n\nTo jest poprawka istniejącego Shorta (był {od:.1f}–{do:.1f} s). Zachowaj ten sam temat "
-                       f"i początek w okolicy {od:.1f} s; popraw długość ({ust['dl_min']}–{ust['dl_max']} s) i zakończenie, "
-                       f"tak by domykało wątek mocną puentą. Dodaj haczyk, okładkę, grafiki i zbliżenia. Zwróć dokładnie jeden fragment.")
-            prop = wybierz_fragmenty(okno, ust1, dopisek)[0]
-            d = dopasuj_do_slow(prop, slowa, int(ust["dl_min"]), int(ust["dl_max"]), dlugosc)
-            if not d:
-                raise RuntimeError(f"Nie udało się dopasować poprawki dla {p.get('id')}")
-            f = {**prop, "start": d[0], "koniec": d[1], "slowa": d[2]}
-            g = weryfikuj_granice(f, slowa, ust, dlugosc)
-            if g:
-                f.update(start=g[0], koniec=g[1], slowa=g[2])
-            etap(f"Poprawka {nr}/{len(poprawki)}: montaż")
-            out = os.path.join(WORK, f"short{nr}.mp4")
-            okl = zrob_shorta(src, f, nr, out, slowa)
-            podmien_na_dysku(out, p["plik_id"])
-            pod_id = okl_id = ""
-            if ust.get("folder_podglady"):
-                jpg = os.path.join(WORK, f"podglad{nr}.jpg")
-                podglad(out, okl, jpg)
-                pod_id = wyslij_plik(jpg, f"{p.get('id', nr)} podglad.jpg", ust["folder_podglady"], "image/jpeg")
-                if okl:
-                    okl_id = wyslij_plik(okl, f"{p.get('id', nr)} okladka.jpg", ust["folder_podglady"], "image/jpeg")
-            os.remove(out)
-            wyniki.append({"id": p.get("id"), "plik_id": p["plik_id"], "od": round(f["start"], 2), "do": round(f["koniec"], 2),
-                           "tytul": f.get("tytul", ""), "opis": f.get("opis", ""), "hashtagi": f.get("hashtagi", ""),
-                           "uzasadnienie": f.get("uzasadnienie", ""), "podglad_id": pod_id, "okladka_id": okl_id})
+            for proba in range(2):  # błąd jednego Shorta nie przerywa pozostałych; jedna ponowna próba
+                try:
+                    etap(f"Poprawka {nr}/{len(poprawki)}: wybór końca")
+                    od, do = float(p["od"]), float(p["do"])
+                    okno = [sg for sg in segmenty if sg["e"] >= od - 15 and sg["s"] <= do + 40]
+                    ust1 = dict(ust, ile_min=1, ile_max=1)
+                    dopisek = (f"\n\nTo jest poprawka istniejącego Shorta (był {od:.1f}–{do:.1f} s). Zachowaj ten sam temat "
+                               f"i początek w okolicy {od:.1f} s; popraw długość ({ust['dl_min']}–{ust['dl_max']} s) i zakończenie, "
+                               f"tak by domykało wątek mocną puentą. Dodaj haczyk, okładkę, grafiki i zbliżenia. Zwróć dokładnie jeden fragment.")
+                    prop = wybierz_fragmenty(okno, ust1, dopisek)[0]
+                    d = dopasuj_do_slow(prop, slowa, int(ust["dl_min"]), int(ust["dl_max"]), dlugosc)
+                    if not d:
+                        raise RuntimeError(f"Nie udało się dopasować poprawki dla {p.get('id')}")
+                    f = {**prop, "start": d[0], "koniec": d[1], "slowa": d[2]}
+                    g = weryfikuj_granice(f, slowa, ust, dlugosc)
+                    if g:
+                        f.update(start=g[0], koniec=g[1], slowa=g[2])
+                    etap(f"Poprawka {nr}/{len(poprawki)}: montaż")
+                    out = os.path.join(WORK, f"short{nr}.mp4")
+                    okl = zrob_shorta(src, f, nr, out, slowa)
+                    podmien_na_dysku(out, p["plik_id"])
+                    pod_id = okl_id = ""
+                    if ust.get("folder_podglady"):
+                        jpg = os.path.join(WORK, f"podglad{nr}.jpg")
+                        podglad(out, okl, jpg)
+                        pod_id = wyslij_plik(jpg, f"{p.get('id', nr)} podglad.jpg", ust["folder_podglady"], "image/jpeg")
+                        if okl:
+                            okl_id = wyslij_plik(okl, f"{p.get('id', nr)} okladka.jpg", ust["folder_podglady"], "image/jpeg")
+                    os.remove(out)
+                    wyniki.append({"id": p.get("id"), "plik_id": p["plik_id"], "od": round(f["start"], 2), "do": round(f["koniec"], 2),
+                                   "tytul": f.get("tytul", ""), "opis": f.get("opis", ""), "hashtagi": f.get("hashtagi", ""),
+                                   "uzasadnienie": f.get("uzasadnienie", ""), "podglad_id": pod_id, "okladka_id": okl_id})
+                    break
+                except Exception as e:
+                    traceback.print_exc()
+                    print(f"[błąd] poprawka {p.get('id')} (próba {proba + 1}): {e}", flush=True)
+                    if proba == 1:
+                        bledy.append(f"{p.get('id')}: {type(e).__name__}: {e}"[:200])
         etap("Zapisywanie poprawek w arkuszu")
-        api("poprawka", shorty=wyniki)
+        if wyniki:
+            api("poprawka", shorty=wyniki)
+        if bledy:
+            raise RuntimeError(f"Nie udało się poprawić {len(bledy)} z {len(poprawki)}: " + " | ".join(bledy))
         print("[info] gotowe", flush=True)
         return
 
