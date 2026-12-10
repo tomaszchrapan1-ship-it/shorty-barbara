@@ -1690,8 +1690,10 @@ def nalozenia(kl, t, warstwy, twarz):
                 for x0b, y0b, x1b, y1b in st["boxy"]:
                     obsz_b = kl[max(0, int(y0b)):min(OUT_H, int(y1b)), max(0, int(x0b)):min(OUT_W, int(x1b))]
                     if obsz_b.size:
-                        jas.append(float((obsz_b[..., 2] * 0.299 + obsz_b[..., 1] * 0.587 + obsz_b[..., 0] * 0.114).mean()))
-                st["ciemne"] = bool(jas) and sum(jas) / len(jas) > 150
+                        lum = obsz_b[..., 2] * 0.299 + obsz_b[..., 1] * 0.587 + obsz_b[..., 0] * 0.114
+                        jas.append(float((lum > 165).mean()))
+                # granat, gdy pod słowami jest sporo jasnych miejsc (np. biała bluzka) – biel by tam zginęła
+                st["ciemne"] = bool(jas) and sum(jas) / len(jas) > 0.3
             if st["ciemne"]:
                 rgb, a = x["rgb_c"], x["a_c"] * k
         if x.get("klatki"):  # rysowanie: ok. 0,22 s na etap
