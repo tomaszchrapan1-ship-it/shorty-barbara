@@ -603,6 +603,7 @@ FONTY = {
     "black": "lato/Lato-Black.ttf",
     "bold": "lato/Lato-Bold.ttf",
     "oswald": "oswald/Oswald%5Bwght%5D.ttf",
+    "gruby": "montserrat/Montserrat%5Bwght%5D.ttf",
 }
 _cache_fontow, _cache_assetow = {}, {}
 
@@ -626,9 +627,9 @@ def czcionka(rodzaj, rozmiar):
             except requests.RequestException:
                 pass
     f = ImageFont.truetype(sciezka, int(rozmiar))
-    if rodzaj == "oswald":
+    if rodzaj in ("oswald", "gruby"):
         try:
-            f.set_variation_by_axes([700])
+            f.set_variation_by_axes([700 if rodzaj == "oswald" else 900])
         except Exception:
             pass
     _cache_fontow[klucz] = f
@@ -837,11 +838,13 @@ ZOLTY = (255, 212, 38)
 # Napisy drukowane (jak w Shortach Hannah Fry): białe grube wersaliki z cieniem, słowo pojawia się w chwili
 # wymówienia, słowa układają się w pionowy blok wyrównany do lewej (na prawo od środka kadru); w każdej grupie
 # jedno słowo kluczowe jest duże, reszta mała; po grupie 3–5 słów blok znika i zaczyna się następny.
-DRUK_X = 560          # lewa krawędź bloku
+DRUK_STRONA = "prawa"  # blok po prawej stronie kadru, wyrównany do prawej (albo "lewa" – do lewej)
+DRUK_MARGINES = 50    # odstęp od krawędzi kadru
 DRUK_Y = 930          # górna krawędź bloku
-DRUK_SZER = 490       # maks. szerokość bloku
+DRUK_SZER = 600       # maks. szerokość bloku (słowa nigdy nie wychodzą poza kadr)
 DRUK_DUZE = 150
-DRUK_MALE = 60
+DRUK_MALE = 66
+DRUK_FONT = "gruby"   # Montserrat Black – gruby krój
 STOP = set("""a aby ale albo ani bo by być był była było co czy dla do go i ich im ja jak jako je jego jej jest
 już ją ma mi mnie może mu na nam nas nawet nie nim no o od on ona one oni po pod przez przy się są ta tak także
 tam te tego tej ten to tu tutaj tym tę u w we wie z za ze że żeby czyli więc też jeszcze tylko bardzo mam masz""".split())
@@ -850,7 +853,7 @@ tam te tego tej ten to tu tutaj tym tę u w we wie z za ze że żeby czyli więc
 def _slowo_druk(tekst, rozmiar, ciemne=False):
     """Słowo wersalikami: białe z miękkim cieniem (na ciemne tło) albo granatowe z jasną poświatą (na jasne tło)."""
     from PIL import Image, ImageDraw, ImageFilter
-    f = czcionka("black", rozmiar)
+    f = czcionka(DRUK_FONT, rozmiar)
     b = _bbox(tekst, f)
     m = 20
     im = Image.new("RGBA", (b[2] - b[0] + 2 * m, b[3] - b[1] + 2 * m), (0, 0, 0, 0))
@@ -893,15 +896,18 @@ def napisy_druk(slowa, start, koniec, D):
                     linie.append(akt)
                     akt = []
                 rozm = DRUK_DUZE
-                while rozm > 70 and _szer(t, czcionka("black", rozm)) > DRUK_SZER:
+                while rozm > 70 and _szer(t, czcionka(DRUK_FONT, rozm)) > DRUK_SZER:
                     rozm -= 4
                 linie.append([(i, t, rozm)])
             else:
                 prob = " ".join(x[1] for x in akt + [(i, t, 0)])
-                if akt and _szer(prob, czcionka("black", DRUK_MALE)) > DRUK_SZER:
+                if akt and _szer(prob, czcionka(DRUK_FONT, DRUK_MALE)) > DRUK_SZER:
                     linie.append(akt)
                     akt = []
-                akt.append((i, t, DRUK_MALE))
+                rozm_m = DRUK_MALE
+                while rozm_m > 40 and _szer(t, czcionka(DRUK_FONT, rozm_m)) > DRUK_SZER:
+                    rozm_m -= 4
+                akt.append((i, t, rozm_m))
         if akt:
             linie.append(akt)
         koniec_g = grupy[gi + 1][0]["s"] if gi + 1 < len(grupy) else koniec
@@ -909,11 +915,12 @@ def napisy_druk(slowa, start, koniec, D):
         y = DRUK_Y
         stan = {"boxy": []}  # wspólny dla grupy: kolor dobierany do jasności tła pod słowami
         for l in linie:
-            rozm = l[0][2]
-            f = czcionka("black", rozm)
+            rozm = min(r for _, _, r in l)  # jedna wielkość w linii
+            f = czcionka(DRUK_FONT, rozm)
             asc = _bbox("ĄŻ", f)
             wys_l = asc[3] - asc[1]
-            x = DRUK_X
+            szer_l = _szer(" ".join(t for _, t, _ in l), f)
+            x = OUT_W - DRUK_MARGINES - szer_l if DRUK_STRONA == "prawa" else DRUK_MARGINES
             for i, t, _ in l:
                 im, m = _slowo_druk(t, rozm)
                 b = _bbox(t, f)
@@ -925,7 +932,7 @@ def napisy_druk(slowa, start, koniec, D):
                 stan["boxy"].append((lay["x"] + m, lay["y"] + m, lay["x"] + im.width - m, lay["y"] + im.height - m))
                 out.append(lay)
                 x += _szer(t, f) + _szer(" ", f)
-            y += int(wys_l * (1.12 if rozm == l[0][2] and rozm > DRUK_MALE else 1.3)) + 6
+            y += int(wys_l * (1.12 if rozm > DRUK_MALE else 1.3)) + 6
     return out
 
 
