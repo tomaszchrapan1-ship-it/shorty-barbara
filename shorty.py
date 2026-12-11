@@ -197,11 +197,12 @@ Do każdego fragmentu napisz (język: {jezyk}):
   każda grafika ma "kotwica": 2–5 kolejnych słów DOSŁOWNIE z transkrypcji, w chwili których grafika ma się pojawić;
   PIERWSZA grafika ma się pojawić między 4. a 9. sekundą Shorta (wybierz do niej pierwszą pasującą myśl, np. hasło
   lub liczbę), kolejne co 5–10 s; nie w ostatnich 4 s; co najmniej 2 s odstępu; teksty krótkie, po polsku, bez emotek;
-- "kolaze": 4–5 propozycji (użyjemy 2 w Shortach do 30 s, 3 w dłuższych) rzeczy, które pokażemy jako zdjęcie
-  wycięte z gazety w chwili, gdy o nich mowa; TYLKO pojedynczy, konkretny przedmiot, zwierzę, jedzenie albo postać,
-  rozpoznawalny od razu po samym kształcie (np. świnka-skarbonka, megafon, smartfon, filiżanka, puchar) – NIGDY
-  sceny, pomieszczenia, krajobrazy, widoki za oknem, tłum, abstrakcje ani rzeczy, które wymagają tła (marka → jej
-  typowy produkt BEZ logotypu); każda ma "kotwica" (1–4 kolejne słowa DOSŁOWNIE z transkrypcji) i "prompt_en"
+- "kolaze": propozycje rzeczy, które pokażemy jako zdjęcie wydarte z gazety w chwili, gdy o nich mowa – średnio
+  JEDNA NA KAŻDE 10 s fragmentu plus 1–2 zapasowe (np. 6–7 przy 50 s, 4 przy 25 s); TYLKO pojedynczy, konkretny
+  przedmiot, zwierzę, jedzenie, postać albo znany obiekt (np. świnka-skarbonka, megafon, smartfon, sofa, piłka,
+  Statua Wolności, butelka Coca-Coli), rozpoznawalny od razu po samym kształcie – NIGDY sceny, pomieszczenia,
+  krajobrazy, tłum, abstrakcje (marka → jej najbardziej znany produkt); każda ma "kotwica" (1–4 kolejne słowa
+  DOSŁOWNIE z transkrypcji) i "prompt_en"
   (krótki angielski opis JEDNEGO obiektu, np. "a pink piggy bank"); rozłóż je równo w całym fragmencie,
   nie w pierwszych 2 s;
 - "zblizenia": 1–2 propozycje (użyte zostanie jedno) najważniejszego momentu na płynne zbliżenie kamery na twarz:
@@ -973,11 +974,13 @@ już ją ma mi mnie może mu na nam nas nawet nie nim no o od on ona one oni po 
 tam te tego tej ten to tu tutaj tym tę u w we wie z za ze że żeby czyli więc też jeszcze tylko bardzo mam masz""".split())
 
 
-KOLAZ_PROMPT = ("Photograph of {opis} as printed in a glossy colour magazine: one single object only, instantly "
-                "recognizable by its shape in its most typical view, real photo (not illustration), rich natural colours, "
-                "centered and fully visible with generous margin, isolated on a plain pure white background (#FFFFFF), "
-                "no scene, no props, no environment, no text, no letters, no logos, no watermark, no shadow on the background.")
-KOLAZ_STYL = "obrys"  # "obrys": przedmiot wydarty z gazety wzdłuż swojego kształtu; "magazyn": prostokątny kawałek; "wycinanka": cięty nożyczkami
+KOLAZ_PROMPT = ("A single {opis}, cut out from an old printed colour magazine: the photo of it was roughly torn out "
+                "of the page by hand following the object's own silhouette, so a narrow irregular border of cream-coloured "
+                "paper with frayed, fibrous, slightly grey torn edges surrounds the object; visible halftone print dots, "
+                "slightly faded vintage colours, a few fine paper creases; the object is instantly recognizable in its most "
+                "typical view. The torn paper cutout is centered and fully visible with a wide margin, lying flat on a plain "
+                "pure white (#FFFFFF) background, no shadow, no other objects, no added captions or headlines.")
+KOLAZ_STYL = "gemini"  # "gemini": Gemini rysuje gotowy wydarty wycinek (jak w przykładach Tomka); "obrys": "obrys": przedmiot wydarty z gazety wzdłuż swojego kształtu; "magazyn": prostokątny kawałek; "wycinanka": cięty nożyczkami
 
 
 def obraz_gemini(opis):
@@ -1249,18 +1252,69 @@ def wydarta_obrys(png, ziarno=0, max_bok=1000):
     return cien
 
 
+def wycinek_gemini(png, ziarno=0):
+    """Gotowy wycinek z Gemini (wydarty z gazety, na białym tle): usuwa białe tło od brzegów obrazu (rant papieru jest
+    kremowy/szary, więc zostaje), dodaje lekki obrót i cień (RGBA). Obraz z przezroczystością bierze tak, jak jest."""
+    import io
+    import numpy as np
+    import cv2
+    from PIL import Image, ImageFilter
+    rng = np.random.default_rng(ziarno + 3)
+    src = Image.open(io.BytesIO(png))
+    if src.mode in ("RGBA", "LA") and np.array(src.getchannel("A")).min() < 10:
+        rgba = np.array(src.convert("RGBA"))
+        rgb, alfa = rgba[..., :3], rgba[..., 3].astype(np.float32) / 255
+    else:
+        rgb = np.array(src.convert("RGB"))
+        h, w = rgb.shape[:2]
+        mn, mx = rgb.min(axis=2).astype(np.int16), rgb.max(axis=2).astype(np.int16)
+        zalew = ((mn > 244) & (mx - mn < 10)).astype(np.uint8)
+        m = np.zeros((h + 2, w + 2), np.uint8)
+        brzegi = [(x, y) for x in range(0, w, max(1, w // 16)) for y in (0, h - 1)] + \
+                 [(x, y) for y in range(0, h, max(1, h // 16)) for x in (0, w - 1)]
+        for x, y in brzegi:
+            if zalew[y, x] == 1:
+                cv2.floodFill(zalew, m, (x, y), 2)
+        obiekt = cv2.morphologyEx((zalew != 2).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        n, lab, st, _ = cv2.connectedComponentsWithStats(obiekt)
+        if n <= 1:
+            return None
+        duze = [i for i in range(1, n) if st[i, cv2.CC_STAT_AREA] > 0.01 * h * w]
+        alfa = cv2.GaussianBlur(np.isin(lab, duze).astype(np.float32), (3, 3), 0)
+    h, w = alfa.shape
+    if not (0.03 * h * w < (alfa > 0.5).sum() < 0.85 * h * w):  # pusto albo cały obraz (brak białego tła)
+        return None
+    ys, xs = np.where(alfa > 0.05)
+    rgb, alfa = rgb[ys.min():ys.max() + 1, xs.min():xs.max() + 1], alfa[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    wyc = Image.fromarray(np.dstack([rgb, (alfa * 255).astype(np.uint8)]), "RGBA")
+    if max(wyc.size) > 1400:
+        sk = 1400 / max(wyc.size)
+        wyc = wyc.resize((int(wyc.width * sk), int(wyc.height * sk)), Image.LANCZOS)
+    wyc = wyc.rotate(float(rng.uniform(-5, 5)), expand=True, resample=Image.BICUBIC)
+    cien = Image.new("RGBA", (wyc.width + 60, wyc.height + 60), (0, 0, 0, 0))
+    a_ = wyc.getchannel("A").point(lambda v: int(v * 0.45))
+    cien.paste(Image.new("RGBA", wyc.size, (0, 0, 0, 255)), (30, 36), a_)
+    cien = cien.filter(ImageFilter.GaussianBlur(12))
+    cien.alpha_composite(wyc, (20, 20))
+    return cien
+
+
 def _miejsce_kolazu(wyc, rnd):
-    """Losowe miejsce i wielkość u dołu kadru: lewa / środek / prawa, do ok. 50% ekranu, bez zasłaniania twarzy
-    (nad DRUK_Y) i napisów (lewa kolumna DRUK_Y–DRUK_DOL). Zwraca (obraz, x, y)."""
+    """Losowe miejsce u dołu kadru (lewa / środek / prawa) i wielkość 30–40% powierzchni ekranu, ale bez zasłaniania
+    twarzy (nad DRUK_Y) i napisów (lewa kolumna DRUK_Y–DRUK_DOL): gdy przedmiot się nie mieści, jest tak duży,
+    jak pozwala wolne miejsce. Zwraca (obraz, x, y, poz)."""
     from PIL import Image
     poz = rnd.choice(["lewa", "srodek", "prawa"])
-    wys_obj = wyc.height / wyc.width > 1.15
-    if poz == "prawa" and wys_obj:  # wysoki przedmiot po prawej może sięgać do brody, obok napisów
-        gora, max_w = DRUK_Y + 10, OUT_W - (DRUK_MARGINES + DRUK_SZER) + 20
+    cel = rnd.uniform(0.30, 0.40) * OUT_W * OUT_H
+    sk_cel = (cel / (wyc.width * wyc.height)) ** 0.5
+    nizej = DRUK_DOL - 40                                   # pod napisami: cała szerokość
+    sk_dol = min((OUT_W + 50) / wyc.width, (OUT_H + 60 - nizej) / wyc.height)
+    obok_x = DRUK_MARGINES + DRUK_SZER + 10                 # z prawej obok napisów: wyżej, do brody
+    sk_bok = min((OUT_W + 25 - obok_x) / wyc.width, (OUT_H + 60 - DRUK_Y - 10) / wyc.height)
+    if poz == "prawa" and sk_bok > sk_dol:
+        gora, skala = DRUK_Y + 10, min(sk_cel, sk_bok)
     else:
-        gora, max_w = DRUK_DOL - 40, int(OUT_W * 0.8)
-    max_h = OUT_H + 60 - gora
-    skala = min(max_w / wyc.width, max_h / wyc.height) * rnd.uniform(0.6, 1.0)
+        gora, skala = nizej, min(sk_cel, sk_dol)
     wyc = wyc.resize((max(1, int(wyc.width * skala)), max(1, int(wyc.height * skala))), Image.LANCZOS)
     if poz == "lewa":
         x = -25
@@ -1268,15 +1322,16 @@ def _miejsce_kolazu(wyc, rnd):
         x = OUT_W - wyc.width + 25
     else:
         x = (OUT_W - wyc.width) // 2
+    x = int(min(max(x, -25), OUT_W - wyc.width + 25)) if wyc.width <= OUT_W + 50 else (OUT_W - wyc.width) // 2
     y = max(gora, OUT_H - wyc.height + 60)
     return wyc, x, y, poz
 
 
 def kolaze_warstwy(f, D):
-    """Wycinanki w chwili, gdy pada słowo-kotwica: 2 w Shortach do 30 s, 3 w dłuższych, rozłożone równo;
+    """Wycinanki w chwili, gdy pada słowo-kotwica: średnio jedna na 10 s, rozłożone równo;
     wjeżdżają losowo z lewej, z prawej, od dołu albo opadają z góry; stają u dołu z lewej, na środku lub z prawej."""
     import random
-    ile = 2 if D <= 30 else 3
+    ile = max(1, int(round(D / 10)))  # średnio jedna grafika na 10 s
     kand = []
     for k in f.get("kolaze") or []:
         t = czas_kotwicy(k.get("kotwica"), f["slowa"])
@@ -1284,13 +1339,13 @@ def kolaze_warstwy(f, D):
             print(f"[kolaż] pominięty (nie znaleziono cytatu): {k.get('kotwica')}", flush=True)
             continue
         od = max(t - f["start"] - 0.1, 1.5)
-        if od <= D - 3.0:
+        if od <= D - 3.5:
             kand.append((od, k))
     kand.sort(key=lambda x: x[0])
     wybrane = []
     for n in range(ile):  # najbliższy kandydat do równych odstępów, min. 3,5 s od pozostałych
         cel = D * (n + 1) / (ile + 1)
-        wolne = [c for c in kand if c not in wybrane and all(abs(c[0] - w[0]) >= 3.5 for w in wybrane)]
+        wolne = [c for c in kand if c not in wybrane and all(abs(c[0] - w[0]) >= 4.5 for w in wybrane)]
         if wolne:
             wybrane.append(min(wolne, key=lambda c: abs(c[0] - cel)))
     wybrane.sort(key=lambda x: x[0])
@@ -1301,16 +1356,16 @@ def kolaze_warstwy(f, D):
         wyc = None
         for prob in (k["prompt_en"].strip(), "a simple iconic " + k["prompt_en"].strip()):
             png = obraz_gemini(prob)
-            styl = {"obrys": wydarta_obrys, "magazyn": wydarta}.get(KOLAZ_STYL, wycinanka)
+            styl = {"gemini": wycinek_gemini, "obrys": wydarta_obrys, "magazyn": wydarta}.get(KOLAZ_STYL, wycinanka)
             wyc = styl(png, nr) if png else None
             if wyc is not None:
                 break
         if wyc is None:
             print(f"[kolaż] pominięty (brak rozpoznawalnego obrazu): {k['prompt_en']}", flush=True)
             continue
-        do = min(od + 3.0, D - 0.3)
+        do = min(od + 3.6, D - 0.3)
         strona = strony[nr % 4]
-        if KOLAZ_STYL == "obrys":
+        if KOLAZ_STYL in ("gemini", "obrys"):
             wyc, x, y, poz = _miejsce_kolazu(wyc, rnd)
         else:
             poz = "srodek"
@@ -2069,22 +2124,24 @@ def nalozenia(kl, t, warstwy, twarz):
             ki = min(len(x["klatki"]) - 1, int((t - x["od"]) / 0.22))
             rgb, a = x["klatki"][ki][0], x["klatki"][ki][1] * k
         dy = int((1 - k) * 40) if x["anim"] in ("pop", "slide") and t - x["od"] < 0.3 else 0
-        if x["anim"] == "z_dolu":  # wycinanka wjeżdża od dołu z lekkim odbiciem i zjeżdża na koniec
-            pw = min(1.0, (t - x["od"]) / 0.35)
-            pz = min(1.0, (x["do"] - t) / 0.3)
+        if x["anim"] in ("z_dolu", "z_gory", "z_boku"):  # wycinanki: wjazd z odbiciem, wyjazd 2× wolniejszy
+            t_we = 0.5 if x["anim"] == "z_gory" else 0.35
+            pw = min(1.0, (t - x["od"]) / t_we)
+            pz = min(1.0, max(0.0, (x["do"] - t) / (2 * t_we)))
             wjazd = 1 + 2.7 * (pw - 1) ** 3 + 1.7 * (pw - 1) ** 2  # easeOutBack
-            dy = int((1 - wjazd) * max(520, rgb.shape[0] + 80) + (1 - pz ** 0.5) * max(700, rgb.shape[0] + 80))
-        if x["anim"] == "z_gory":  # wycinanka opada z góry, zatrzymuje się z odbiciem u dołu, na koniec zjeżdża w dół
-            pw = min(1.0, (t - x["od"]) / 0.5)
-            pz = min(1.0, (x["do"] - t) / 0.3)
-            wjazd = 1 + 2.7 * (pw - 1) ** 3 + 1.7 * (pw - 1) ** 2
-            dy = int(-(1 - wjazd) * (x["y"] + rgb.shape[0]) + (1 - pz ** 0.5) * 900)
+            wyjazd = (1 - pz) ** 2                                # łagodny start, przyspiesza
+            h_, w_ = rgb.shape[:2]
+            if x["anim"] == "z_dolu":
+                dy = int((1 - wjazd) * (OUT_H - x["y"] + 40) + wyjazd * (OUT_H - x["y"] + 40))
+            elif x["anim"] == "z_gory":
+                dy = int(-(1 - wjazd) * (x["y"] + h_ + 40) + wyjazd * (OUT_H - x["y"] + 40))
         dx = 0
-        if x["anim"] == "z_boku":  # wycinanka wjeżdża z boku z lekkim odbiciem i wyjeżdża tą samą stroną
-            pw = min(1.0, (t - x["od"]) / 0.35)
-            pz = min(1.0, (x["do"] - t) / 0.3)
-            wjazd = 1 + 2.7 * (pw - 1) ** 3 + 1.7 * (pw - 1) ** 2
-            przes = int((1 - wjazd) * max(700, rgb.shape[1] + 80) + (1 - pz ** 0.5) * max(900, rgb.shape[1] + 80))
+        if x["anim"] == "z_boku":
+            if x.get("strona") == "lewa":
+                dist = x["x"] + w_ + 40
+            else:
+                dist = OUT_W - x["x"] + 40
+            przes = int((1 - wjazd) * dist + wyjazd * dist)
             dx = -przes if x.get("strona") == "lewa" else przes
         if x["anim"] == "skok":  # Chico podskakuje przy wejściu
             import math
