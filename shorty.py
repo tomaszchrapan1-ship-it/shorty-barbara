@@ -973,12 +973,11 @@ już ją ma mi mnie może mu na nam nas nawet nie nim no o od on ona one oni po 
 tam te tego tej ten to tu tutaj tym tę u w we wie z za ze że żeby czyli więc też jeszcze tylko bardzo mam masz""".split())
 
 
-KOLAZ_PROMPT = ("Photograph of {opis} as printed in a glossy colour magazine: one single object, large, centered and "
-                "instantly recognizable in its most typical view, on a simple uncluttered studio background in one soft "
-                "colour, real photo (not illustration), slightly vintage magazine print look with subtle halftone "
-                "texture and gently faded colours, full-bleed photo filling the whole frame, no text, no letters, no "
-                "captions, no logos, no watermark, no borders, no frame, no torn edges.")
-KOLAZ_STYL = "magazyn"  # "magazyn": wydarty kawałek zdjęcia z gazety; "wycinanka": obiekt wycięty po obrysie
+KOLAZ_PROMPT = ("Photograph of {opis} as printed in a glossy colour magazine: one single object only, instantly "
+                "recognizable by its shape in its most typical view, real photo (not illustration), rich natural colours, "
+                "centered and fully visible with generous margin, isolated on a plain pure white background (#FFFFFF), "
+                "no scene, no props, no environment, no text, no letters, no logos, no watermark, no shadow on the background.")
+KOLAZ_STYL = "obrys"  # "obrys": przedmiot wydarty z gazety wzdłuż swojego kształtu; "magazyn": prostokątny kawałek; "wycinanka": cięty nożyczkami
 
 
 def obraz_gemini(opis):
@@ -1163,9 +1162,119 @@ def wydarta(png, ziarno=0, max_w=640, max_h=600):
     return cien
 
 
+def _maska_obiektu(im):
+    """Maska przedmiotu na białym tle (uint8 0/1) albo None, gdy pusto lub to cała scena."""
+    import numpy as np
+    import cv2
+    h, w = im.shape[:2]
+    zalew = (im.min(axis=2) > 232).astype(np.uint8)
+    tlo = np.zeros((h + 2, w + 2), np.uint8)
+    for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1), (w // 2, 0), (w // 2, h - 1), (0, h // 2), (w - 1, h // 2)]:
+        if zalew[y, x] == 1:
+            cv2.floodFill(zalew, tlo, (x, y), 2)
+    obiekt = (zalew != 2).astype(np.uint8)
+    obiekt = cv2.morphologyEx(obiekt, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(obiekt)
+    if n <= 1:
+        return None
+    duze = [i for i in range(1, n) if st[i, cv2.CC_STAT_AREA] > 0.02 * h * w]
+    obiekt = np.isin(lab, duze).astype(np.uint8) if duze else (lab == 1 + int(np.argmax(st[1:, 4]))).astype(np.uint8)
+    if obiekt.sum() < 0.03 * h * w or obiekt.sum() > 0.8 * h * w:
+        return None
+    return obiekt
+
+
+def wydarta_obrys(png, ziarno=0, max_bok=1000):
+    """Przedmiot wydarty z gazety wzdłuż swojego kształtu: zdjęcie z rastrem druku, wokół nieregularny biały
+    rant papieru z szarym, włóknistym brzegiem darcia (piłka – okrągły, sofa – w kształcie sofy), cień (RGBA)."""
+    import io
+    import numpy as np
+    import cv2
+    from PIL import Image, ImageFilter
+    rng = np.random.default_rng(ziarno + 11)
+    im = np.array(Image.open(io.BytesIO(png)).convert("RGB"))
+    obiekt = _maska_obiektu(im)
+    if obiekt is None:
+        return None
+    ys, xs = np.where(obiekt)
+    pad = 90
+    y0, y1 = max(0, ys.min() - pad), min(im.shape[0], ys.max() + pad)
+    x0, x1 = max(0, xs.min() - pad), min(im.shape[1], xs.max() + pad)
+    im, obiekt = im[y0:y1, x0:x1], obiekt[y0:y1, x0:x1]
+    im = np.pad(im, ((pad, pad), (pad, pad), (0, 0)), constant_values=255)
+    obiekt = np.pad(obiekt, pad)
+    sk = min(1.0, max_bok / max(im.shape[:2]))
+    if sk < 1:
+        im = cv2.resize(im, (int(im.shape[1] * sk), int(im.shape[0] * sk)), interpolation=cv2.INTER_AREA)
+        obiekt = cv2.resize(obiekt, (im.shape[1], im.shape[0]), interpolation=cv2.INTER_NEAREST)
+    H, W = obiekt.shape
+    # druk: lekko wyblakłe ciepłe kolory + delikatny raster + ziarno
+    f = im.astype(np.float32)
+    f = 0.88 * f + 0.12 * f.mean(axis=2, keepdims=True)
+    f = f * 0.94 + np.array([12, 9, 4], np.float32)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    raster = (np.sin(xx * 0.85 + yy * 0.85) * np.sin(xx * 0.85 - yy * 0.85))[..., None]
+    f = f * (1 - 0.035 + 0.035 * raster) + rng.normal(0, 4, (H, W, 1)).astype(np.float32)
+    foto = np.clip(f, 0, 255).astype(np.uint8)
+    # rant: obrys domknięty (mostki w zagłębieniach, np. między nogami sofy), szerokość zmienna wzdłuż brzegu
+    k = max(15, int(min(H, W) * 0.08)) | 1
+    zamk = cv2.morphologyEx(obiekt, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    odl = cv2.distanceTransform((1 - zamk).astype(np.uint8), cv2.DIST_L2, 5)
+    sz = cv2.resize(cv2.GaussianBlur(rng.uniform(0, 1, (H // 40 + 2, W // 40 + 2)).astype(np.float32), (0, 0), 1.0),
+                    (W, H), interpolation=cv2.INTER_CUBIC)
+    sr = cv2.resize(rng.uniform(0, 1, (H // 5 + 2, W // 5 + 2)).astype(np.float32), (W, H), interpolation=cv2.INTER_LINEAR)
+    sm = cv2.resize(rng.uniform(0, 1, (H // 14 + 2, W // 14 + 2)).astype(np.float32), (W, H), interpolation=cv2.INTER_CUBIC)
+    dr = rng.uniform(0, 1, (H, W)).astype(np.float32)
+    baza = max(10.0, min(H, W) * 0.025)
+    R = baza * 0.8 + baza * 2.6 * sz + baza * 0.9 * sm + 10 * sr + 2 * dr  # promień rantu: nierówny, poszarpany
+    papier_m = (odl < R).astype(np.float32)
+    brzeg = ((odl < R) & (odl > R - 3 - 9 * sr * sm)).astype(np.float32)  # szary, włóknisty pasek darcia
+    wlokna = ((odl >= R) & (odl < R + 3) & (dr > 0.6)).astype(np.float32)
+    alfa = np.clip(papier_m + wlokna * 0.7 + obiekt, 0, 1)
+    alfa = cv2.GaussianBlur(alfa, (3, 3), 0)
+    papier = np.dstack([np.full((H, W), c, np.float32) for c in (249, 247, 241)]) - (dr * 8)[..., None]
+    szary = np.dstack([np.full((H, W), c, np.float32) for c in (196, 194, 188)]) + (dr * 30 - 15)[..., None]
+    rgb = papier * (1 - np.maximum(brzeg, wlokna)[..., None]) + szary * np.maximum(brzeg, wlokna)[..., None]
+    mo = cv2.GaussianBlur(obiekt.astype(np.float32), (3, 3), 0)[..., None]
+    rgb = foto * mo + rgb * (1 - mo)
+    wyc = np.dstack([np.clip(rgb, 0, 255), alfa * 255]).astype(np.uint8)
+    ys, xs = np.where(alfa > 0.02)
+    wyc = Image.fromarray(wyc[ys.min():ys.max() + 1, xs.min():xs.max() + 1], "RGBA")
+    wyc = wyc.rotate(float(rng.uniform(-6, 6)), expand=True, resample=Image.BICUBIC)
+    cien = Image.new("RGBA", (wyc.width + 60, wyc.height + 60), (0, 0, 0, 0))
+    a_ = wyc.getchannel("A").point(lambda v: int(v * 0.5))
+    cien.paste(Image.new("RGBA", wyc.size, (0, 0, 0, 255)), (30, 36), a_)
+    cien = cien.filter(ImageFilter.GaussianBlur(11))
+    cien.alpha_composite(wyc, (20, 20))
+    return cien
+
+
+def _miejsce_kolazu(wyc, rnd):
+    """Losowe miejsce i wielkość u dołu kadru: lewa / środek / prawa, do ok. 50% ekranu, bez zasłaniania twarzy
+    (nad DRUK_Y) i napisów (lewa kolumna DRUK_Y–DRUK_DOL). Zwraca (obraz, x, y)."""
+    from PIL import Image
+    poz = rnd.choice(["lewa", "srodek", "prawa"])
+    wys_obj = wyc.height / wyc.width > 1.15
+    if poz == "prawa" and wys_obj:  # wysoki przedmiot po prawej może sięgać do brody, obok napisów
+        gora, max_w = DRUK_Y + 10, OUT_W - (DRUK_MARGINES + DRUK_SZER) + 20
+    else:
+        gora, max_w = DRUK_DOL - 40, int(OUT_W * 0.8)
+    max_h = OUT_H + 60 - gora
+    skala = min(max_w / wyc.width, max_h / wyc.height) * rnd.uniform(0.6, 1.0)
+    wyc = wyc.resize((max(1, int(wyc.width * skala)), max(1, int(wyc.height * skala))), Image.LANCZOS)
+    if poz == "lewa":
+        x = -25
+    elif poz == "prawa":
+        x = OUT_W - wyc.width + 25
+    else:
+        x = (OUT_W - wyc.width) // 2
+    y = max(gora, OUT_H - wyc.height + 60)
+    return wyc, x, y, poz
+
+
 def kolaze_warstwy(f, D):
     """Wycinanki w chwili, gdy pada słowo-kotwica: 2 w Shortach do 30 s, 3 w dłuższych, rozłożone równo;
-    wjeżdżają losowo z lewej, z prawej albo od dołu."""
+    wjeżdżają losowo z lewej, z prawej, od dołu albo opadają z góry; stają u dołu z lewej, na środku lub z prawej."""
     import random
     ile = 2 if D <= 30 else 3
     kand = []
@@ -1186,32 +1295,33 @@ def kolaze_warstwy(f, D):
             wybrane.append(min(wolne, key=lambda c: abs(c[0] - cel)))
     wybrane.sort(key=lambda x: x[0])
     rnd = random.Random(sum(map(ord, f.get("tytul", ""))))
-    strony = rnd.sample(["dol", "lewa", "prawa"], 3)
+    strony = rnd.sample(["dol", "lewa", "prawa", "gora"], 4)
     out = []
     for nr, (od, k) in enumerate(wybrane):
         wyc = None
         for prob in (k["prompt_en"].strip(), "a simple iconic " + k["prompt_en"].strip()):
             png = obraz_gemini(prob)
-            wyc = (wydarta(png, nr) if KOLAZ_STYL == "magazyn" else wycinanka(png, nr)) if png else None
+            styl = {"obrys": wydarta_obrys, "magazyn": wydarta}.get(KOLAZ_STYL, wycinanka)
+            wyc = styl(png, nr) if png else None
             if wyc is not None:
                 break
         if wyc is None:
             print(f"[kolaż] pominięty (brak rozpoznawalnego obrazu): {k['prompt_en']}", flush=True)
             continue
         do = min(od + 3.0, D - 0.3)
-        strona = strony[nr % 3]
-        if strona == "dol":
-            x = int((OUT_W - wyc.width) / 2 - 60)
-        elif strona == "lewa":
-            x = -30
+        strona = strony[nr % 4]
+        if KOLAZ_STYL == "obrys":
+            wyc, x, y, poz = _miejsce_kolazu(wyc, rnd)
         else:
-            x = OUT_W - wyc.width + 30
-        y = OUT_H - wyc.height + 60  # dół wycinanki lekko poza kadrem, pod napisami
-        lay = warstwa(wyc, x, max(DRUK_DOL - 40, y), od, do, "z_dolu" if strona == "dol" else "z_boku")
+            poz = "srodek"
+            x = {"dol": int((OUT_W - wyc.width) / 2 - 60), "lewa": -30}.get(strona, OUT_W - wyc.width + 30)
+            y = max(DRUK_DOL - 40, OUT_H - wyc.height + 60)
+        anim = {"dol": "z_dolu", "gora": "z_gory"}.get(strona, "z_boku")
+        lay = warstwa(wyc, x, y, od, do, anim)
         lay["strona"] = strona
         lay["bez_wej"] = lay["bez_wyj"] = True
         out.append(lay)
-        print(f"[kolaż] {od:.1f}–{do:.1f} s ({strona}): {k['prompt_en']}", flush=True)
+        print(f"[kolaż] {od:.1f}–{do:.1f} s (wjazd {strona}, {poz}, {wyc.width}x{wyc.height}): {k['prompt_en']}", flush=True)
     return out
 
 
@@ -1963,13 +2073,18 @@ def nalozenia(kl, t, warstwy, twarz):
             pw = min(1.0, (t - x["od"]) / 0.35)
             pz = min(1.0, (x["do"] - t) / 0.3)
             wjazd = 1 + 2.7 * (pw - 1) ** 3 + 1.7 * (pw - 1) ** 2  # easeOutBack
-            dy = int((1 - wjazd) * 520 + (1 - pz ** 0.5) * 700)
+            dy = int((1 - wjazd) * max(520, rgb.shape[0] + 80) + (1 - pz ** 0.5) * max(700, rgb.shape[0] + 80))
+        if x["anim"] == "z_gory":  # wycinanka opada z góry, zatrzymuje się z odbiciem u dołu, na koniec zjeżdża w dół
+            pw = min(1.0, (t - x["od"]) / 0.5)
+            pz = min(1.0, (x["do"] - t) / 0.3)
+            wjazd = 1 + 2.7 * (pw - 1) ** 3 + 1.7 * (pw - 1) ** 2
+            dy = int(-(1 - wjazd) * (x["y"] + rgb.shape[0]) + (1 - pz ** 0.5) * 900)
         dx = 0
         if x["anim"] == "z_boku":  # wycinanka wjeżdża z boku z lekkim odbiciem i wyjeżdża tą samą stroną
             pw = min(1.0, (t - x["od"]) / 0.35)
             pz = min(1.0, (x["do"] - t) / 0.3)
             wjazd = 1 + 2.7 * (pw - 1) ** 3 + 1.7 * (pw - 1) ** 2
-            przes = int((1 - wjazd) * 700 + (1 - pz ** 0.5) * 900)
+            przes = int((1 - wjazd) * max(700, rgb.shape[1] + 80) + (1 - pz ** 0.5) * max(900, rgb.shape[1] + 80))
             dx = -przes if x.get("strona") == "lewa" else przes
         if x["anim"] == "skok":  # Chico podskakuje przy wejściu
             import math
