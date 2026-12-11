@@ -526,18 +526,7 @@ def ocena_usmiechu(klatka):
     return 0.1 + sila * 1.0 + (0.6 if oczy >= 2 else 0) + min(ostrosc / 400, 0.5) + w / 540 * 0.3
 
 
-def okladka_druk(baza_bgr, tytul):
-    """Okładka: kadr z Shorta + tytuł w stylu napisów (Montserrat Black, wersaliki, słowo kluczowe duże),
-    kolor dobrany do tła jak w napisach."""
-    import numpy as np
-    from PIL import Image
-    im = Image.fromarray(baza_bgr[..., ::-1]).convert("RGBA")
-    linie_t = [l for l in (tytul.get("linie") or []) if l]
-    akcent = (tytul.get("akcent") or "").strip()
-    slowa_t = [(s, False) for l in linie_t for s in l.split()] + [(s, True) for s in akcent.split()]
-    if not slowa_t:
-        return im.convert("RGB")
-    duze_r, male_r, szer_max, margines = 170, 84, 700, 50
+def _uklad_tytulu(slowa_t, duze_r, male_r, szer_max):
     linie, akt = [], []
     for s, duze in slowa_t:
         t = re.sub(r"[^\w%+\-–?!]", "", s).upper() or s.upper()
@@ -560,17 +549,37 @@ def okladka_druk(baza_bgr, tytul):
             akt.append((t, male_r))
     if akt:
         linie.append(akt)
-    # wysokość bloku i kolor wg jasności tła w miejscu napisu
     wys = sum(int((_bbox("ĄŻ", czcionka(DRUK_FONT, l[0][1]))[3] - _bbox("ĄŻ", czcionka(DRUK_FONT, l[0][1]))[1]) *
                   (1.12 if l[0][1] > male_r else 1.3)) + 8 for l in linie)
-    y = int(min(max(DRUK_Y - 40, OUT_H * 0.46), OUT_H - 220 - wys))
-    obszar = np.asarray(im.convert("L"))[y:y + wys, OUT_W - margines - szer_max:OUT_W - margines]
+    return linie, wys
+
+
+def okladka_druk(baza_bgr, tytul):
+    """Okładka: kadr z Shorta + tytuł w stylu napisów (Montserrat Black, wersaliki, słowo kluczowe duże),
+    kolor dobrany do tła jak w napisach."""
+    import numpy as np
+    from PIL import Image
+    im = Image.fromarray(baza_bgr[..., ::-1]).convert("RGBA")
+    linie_t = [l for l in (tytul.get("linie") or []) if l]
+    akcent = (tytul.get("akcent") or "").strip()
+    slowa_t = [(s, False) for l in linie_t for s in l.split()] + [(s, True) for s in akcent.split()]
+    if not slowa_t:
+        return im.convert("RGB")
+    szer_max, margines = 700, 50
+    for skala in (1.0, 0.92, 0.84, 0.76, 0.68, 0.6):  # tytuł mieści się nad mikrofonem
+        duze_r, male_r = int(170 * skala), int(84 * skala)
+        linie, wys = _uklad_tytulu(slowa_t, duze_r, male_r, szer_max)
+        if DRUK_Y - 40 + wys <= DRUK_DOL + 30:
+            break
+    y = int(max(min(DRUK_Y - 40, DRUK_DOL + 30 - wys), OUT_H * 0.3))
+    x0 = margines if DRUK_STRONA == "lewa" else OUT_W - margines - szer_max
+    obszar = np.asarray(im.convert("L"))[y:y + wys, x0:x0 + szer_max]
     ciemne = obszar.size and float((obszar > 150).mean()) > 0.2
     for l in linie:
         r = l[0][1]
         f = czcionka(DRUK_FONT, r)
         asc = _bbox("ĄŻ", f)
-        x = OUT_W - margines - _szer(" ".join(t for t, _ in l), f)
+        x = margines if DRUK_STRONA == "lewa" else OUT_W - margines - _szer(" ".join(t for t, _ in l), f)
         for t, _ in l:
             obraz, m = _slowo_druk(t, r, ciemne)
             b = _bbox(t, f)
@@ -951,7 +960,7 @@ ZOLTY = (255, 212, 38)
 # Napisy drukowane (jak w Shortach Hannah Fry): białe grube wersaliki z cieniem, słowo pojawia się w chwili
 # wymówienia, słowa układają się w pionowy blok wyrównany do lewej (na prawo od środka kadru); w każdej grupie
 # jedno słowo kluczowe jest duże, reszta mała; po grupie 3–5 słów blok znika i zaczyna się następny.
-DRUK_STRONA = "prawa"  # blok po prawej stronie kadru, wyrównany do prawej (albo "lewa" – do lewej)
+DRUK_STRONA = "lewa"   # blok po lewej stronie kadru, wyrównany do lewej (po prawej są przyciski YT/IG); albo "prawa"
 DRUK_MARGINES = 50    # odstęp od krawędzi kadru
 DRUK_Y = 880          # górna krawędź bloku (pod brodą)
 DRUK_DOL = 1215       # dolna granica bloku – nad głowicą mikrofonu
@@ -964,10 +973,12 @@ już ją ma mi mnie może mu na nam nas nawet nie nim no o od on ona one oni po 
 tam te tego tej ten to tu tutaj tym tę u w we wie z za ze że żeby czyli więc też jeszcze tylko bardzo mam masz""".split())
 
 
-KOLAZ_PROMPT = ("Iconic product-style photograph of {opis}: one single object only, instantly recognizable by its "
-                "shape, shown in its most typical view, bold and saturated colors with strong contrast, centered and "
-                "fully visible with margin, isolated on a plain pure white background (#FFFFFF), no scene, no props, "
-                "no environment, no text, no letters, no logos, no watermark, no shadow on the background.")
+KOLAZ_PROMPT = ("Photograph of {opis} as printed in a glossy colour magazine: one single object, large, centered and "
+                "instantly recognizable in its most typical view, on a simple uncluttered studio background in one soft "
+                "colour, real photo (not illustration), slightly vintage magazine print look with subtle halftone "
+                "texture and gently faded colours, full-bleed photo filling the whole frame, no text, no letters, no "
+                "captions, no logos, no watermark, no borders, no frame, no torn edges.")
+KOLAZ_STYL = "magazyn"  # "magazyn": wydarty kawałek zdjęcia z gazety; "wycinanka": obiekt wycięty po obrysie
 
 
 def obraz_gemini(opis):
@@ -1051,6 +1062,107 @@ def wycinanka(png, ziarno=0, max_w=760, max_h=680):
     return cien
 
 
+def _poszarpana_linia(rng, n, amp):
+    """1D profil darcia: kilka oktaw szumu (px)."""
+    import numpy as np
+    x = np.zeros(n)
+    for okt, a in ((max(4, n // 60), 1.0), (max(8, n // 18), 0.45), (max(16, n // 5), 0.2)):
+        k = rng.uniform(-1, 1, okt + 1)
+        x += a * np.interp(np.linspace(0, okt, n), np.arange(okt + 1), k)
+    return x * amp
+
+
+def wydarta(png, ziarno=0, max_w=640, max_h=600):
+    """Kawałek zdjęcia wydarty z kolorowego magazynu: nieregularne, postrzępione brzegi z białym włóknem
+    papieru, raster druku, lekko wyblakłe kolory, czasem pasek taśmy, obrót i cień (RGBA)."""
+    import io
+    import numpy as np
+    import cv2
+    from PIL import Image, ImageFilter
+    rng = np.random.default_rng(ziarno + 7)
+    im = np.array(Image.open(io.BytesIO(png)).convert("RGB"))
+    h0, w0 = im.shape[:2]
+    if h0 < 200 or w0 < 200:
+        return None
+    # wycinek zdjęcia: obcinamy losowo 3–12% z każdej strony (przedmiot jest w środku)
+    l, r = int(w0 * rng.uniform(0.03, 0.12)), int(w0 * (1 - rng.uniform(0.03, 0.12)))
+    t, b = int(h0 * rng.uniform(0.03, 0.12)), int(h0 * (1 - rng.uniform(0.03, 0.12)))
+    im = im[t:b, l:r]
+    skala = min(max_w / im.shape[1], max_h / im.shape[0])
+    im = cv2.resize(im, (int(im.shape[1] * skala), int(im.shape[0] * skala)), interpolation=cv2.INTER_AREA)
+    h, w = im.shape[:2]
+    # druk: lekko wyblakłe, ciepłe kolory + raster + ziarno
+    f = im.astype(np.float32)
+    szary = f.mean(axis=2, keepdims=True)
+    f = 0.85 * f + 0.15 * szary
+    f = f * 0.92 + np.array([18, 14, 6], np.float32)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    raster = (np.sin(xx * 0.85 + yy * 0.85) * np.sin(xx * 0.85 - yy * 0.85))[..., None]
+    f = f * (1 - 0.045 + 0.045 * raster) + rng.normal(0, 5, (h, w, 1)).astype(np.float32)
+    foto = np.clip(f, 0, 255).astype(np.uint8)
+    # kształt: czworobok z lekko przesuniętymi narożnikami + postrzępione krawędzie
+    pad = 40
+    H, W = h + 2 * pad, w + 2 * pad
+    rogi = np.array([[pad, pad], [pad + w, pad], [pad + w, pad + h], [pad, pad + h]], np.float32)
+    rogi += rng.uniform(-1, 1, (4, 2)).astype(np.float32) * [w * 0.035, h * 0.035]
+    rogi[:, 0] = np.clip(rogi[:, 0], pad, pad + w)
+    rogi[:, 1] = np.clip(rogi[:, 1], pad, pad + h)
+
+    rant_w = rng.uniform(4, 20, 4)  # szerokość białego rantu różna na każdej krawędzi
+
+    def obrys(rozrzut, przes):
+        pkt = []
+        for i in range(4):
+            a, c = rogi[i], rogi[(i + 1) % 4]
+            n = int(np.hypot(*(c - a))) // 3 + 2
+            nrm = np.array([-(c - a)[1], (c - a)[0]]) / (np.hypot(*(c - a)) + 1e-6)
+            prof = _poszarpana_linia(rng, n, rozrzut) + (przes * rant_w[i] if przes else 0)
+            for j in range(n):
+                pkt.append(a + (c - a) * j / n + nrm * prof[j])
+        return np.array(pkt, np.int32)
+    maska_f = np.zeros((H, W), np.uint8)
+    cv2.fillPoly(maska_f, [obrys(9, 0)], 255, cv2.LINE_AA)       # zadrukowana część
+    maska_p = np.zeros((H, W), np.uint8)
+    cv2.fillPoly(maska_p, [obrys(11, -1)], 255, cv2.LINE_AA)     # biały rant wydartego papieru (wystaje)
+    maska_p = np.maximum(maska_p, maska_f)
+    wlokna = (rng.uniform(0, 1, (H, W)) > 0.55).astype(np.uint8) * 255
+    rant = cv2.subtract(maska_p, maska_f)
+    rant_k = cv2.erode(rant, np.ones((2, 2), np.uint8))
+    maska_p = np.where((rant > 0) & (rant_k == 0), np.minimum(maska_p, wlokna), maska_p)  # włókna na zewnątrz
+    maska_p = cv2.GaussianBlur(maska_p, (3, 3), 0)
+    papier = np.empty((H, W, 3), np.uint8)
+    papier[:] = (247, 244, 236)
+    papier = np.clip(papier.astype(np.int16) - rng.integers(0, 10, (H, W, 1)), 0, 255).astype(np.uint8)
+    pelne = papier.copy()
+    pelne[pad:pad + h, pad:pad + w] = foto
+    a = (maska_f.astype(np.float32) / 255)[..., None]
+    rgb = (pelne * a + papier * (1 - a)).astype(np.uint8)
+    wyc = Image.fromarray(np.dstack([rgb, maska_p]), "RGBA")
+    # taśma (w co drugim): półprzezroczysty pasek na górnej krawędzi
+    if rng.uniform() < 0.6:
+        tw_, th_ = int(w * rng.uniform(0.28, 0.4)), 46
+        tas = Image.new("RGBA", (tw_, th_), (236, 228, 205, 150))
+        ta = np.array(tas)
+        for x0 in (0, tw_ - 1):  # ząbkowane końce
+            for yy_ in range(th_):
+                d = int(abs(_poszarpana_linia(rng, 1, 1)[0]) * 5)
+                if x0 == 0:
+                    ta[yy_, :d, 3] = 0
+                else:
+                    ta[yy_, tw_ - d:, 3] = 0
+        tas = Image.fromarray(ta).rotate(float(rng.uniform(-12, 12)), expand=True, resample=Image.BICUBIC)
+        wyc.alpha_composite(tas, (int(pad + w * rng.uniform(0.2, 0.5)), max(0, pad - tas.height // 2)))
+    ys, xs = np.where(np.array(wyc.getchannel("A")) > 0)
+    wyc = wyc.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
+    wyc = wyc.rotate(float(rng.uniform(-6, 6)), expand=True, resample=Image.BICUBIC)
+    cien = Image.new("RGBA", (wyc.width + 60, wyc.height + 60), (0, 0, 0, 0))
+    a_ = wyc.getchannel("A").point(lambda v: int(v * 0.55))
+    cien.paste(Image.new("RGBA", wyc.size, (0, 0, 0, 255)), (30, 36), a_)
+    cien = cien.filter(ImageFilter.GaussianBlur(11))
+    cien.alpha_composite(wyc, (20, 20))
+    return cien
+
+
 def kolaze_warstwy(f, D):
     """Wycinanki w chwili, gdy pada słowo-kotwica: 2 w Shortach do 30 s, 3 w dłuższych, rozłożone równo;
     wjeżdżają losowo z lewej, z prawej albo od dołu."""
@@ -1080,7 +1192,7 @@ def kolaze_warstwy(f, D):
         wyc = None
         for prob in (k["prompt_en"].strip(), "a simple iconic " + k["prompt_en"].strip()):
             png = obraz_gemini(prob)
-            wyc = wycinanka(png, nr) if png else None
+            wyc = (wydarta(png, nr) if KOLAZ_STYL == "magazyn" else wycinanka(png, nr)) if png else None
             if wyc is not None:
                 break
         if wyc is None:
