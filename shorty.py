@@ -197,8 +197,9 @@ Do każdego fragmentu napisz (język: {jezyk}):
   każda grafika ma "kotwica": 2–5 kolejnych słów DOSŁOWNIE z transkrypcji, w chwili których grafika ma się pojawić;
   PIERWSZA grafika ma się pojawić między 4. a 9. sekundą Shorta (wybierz do niej pierwszą pasującą myśl, np. hasło
   lub liczbę), kolejne co 5–10 s; nie w ostatnich 4 s; co najmniej 2 s odstępu; teksty krótkie, po polsku, bez emotek;
-- "kolaze": propozycje rzeczy, które pokażemy jako zdjęcie wydarte z gazety w chwili, gdy o nich mowa – średnio
-  JEDNA NA KAŻDE 10 s fragmentu plus 1–2 zapasowe (np. 6–7 przy 50 s, 4 przy 25 s); TYLKO pojedynczy, konkretny
+- "kolaze": propozycje rzeczy, które pokażemy jako zdjęcie wydarte z gazety w chwili, gdy o nich mowa – OBOWIĄZKOWO
+  każdy konkretny przedmiot/marka/obiekt nazwany wprost ("wprost": true, każdy osobno), a do tego symbole
+  ("wprost": false), tak by średnio była JEDNA NA KAŻDE 10 s fragmentu (np. 5–6 przy 50 s); TYLKO pojedynczy, konkretny
   przedmiot, zwierzę, jedzenie, postać albo znany obiekt (np. świnka-skarbonka, megafon, smartfon, sofa, piłka,
   Statua Wolności, butelka Coca-Coli), rozpoznawalny od razu po samym kształcie – NIGDY sceny, pomieszczenia,
   krajobrazy, tłum, abstrakcje (marka → jej najbardziej znany produkt); każda ma "kotwica" (1–4 kolejne słowa
@@ -240,7 +241,7 @@ NARZEDZIE = {
                         "nazwa": {"type": "string"}, "ikona": {"type": "string"}}, "required": ["nazwa"]}}},
                     "required": ["typ", "kotwica"]}},
                 "kolaze": {"type": "array", "items": {"type": "object", "properties": {
-                    "kotwica": {"type": "string"}, "prompt_en": {"type": "string"}},
+                    "kotwica": {"type": "string"}, "prompt_en": {"type": "string"}, "wprost": {"type": "boolean"}},
                     "required": ["kotwica", "prompt_en"]}},
                 "zblizenia": {"type": "array", "items": {"type": "object", "properties": {
                     "kotwica": {"type": "string"}}, "required": ["kotwica"]}}},
@@ -975,9 +976,10 @@ tam te tego tej ten to tu tutaj tym tę u w we wie z za ze że żeby czyli więc
 
 
 KOLAZ_PROMPT = ("A single {opis}, cut out from an old printed colour magazine: the photo of it was roughly torn out "
-                "of the page by hand closely following the object's own silhouette, so only a NARROW irregular border of "
-                "cream-coloured paper (a few millimetres) with frayed, fibrous, slightly grey torn edges surrounds the object "
-                "– the cutout has the shape of the object, never a rectangle, card, page or sheet of paper; visible halftone print dots, "
+                "of the page by hand closely following the object's own silhouette, so only a VERY THIN, hairline border of "
+                "cream-coloured paper (about 1–2 mm, barely visible) with frayed, fibrous, slightly grey torn edges hugs the "
+                "object tightly – the cutout has exactly the shape of the object, never a wide margin, rectangle, card, page "
+                "or sheet of paper; visible halftone print dots, "
                 "slightly faded vintage colours, a few fine paper creases; the object is instantly recognizable in its most "
                 "typical view. The torn paper cutout is centered and fully visible with a wide margin, lying flat on a plain "
                 "pure white (#FFFFFF) background, no shadow, no other objects, no added captions or headlines.")
@@ -1302,8 +1304,21 @@ def wycinek_gemini(png, ziarno=0):
     if max(wyc.size) > 1400:
         sk = 1400 / max(wyc.size)
         wyc = wyc.resize((int(wyc.width * sk), int(wyc.height * sk)), Image.LANCZOS)
-    wyc = wyc.rotate(float(rng.uniform(-5, 5)), expand=True, resample=Image.BICUBIC)
+    # grubość rantu papieru: papier połączony z brzegiem wycinka / obwód (w % dłuższego boku)
+    grub = 0.0
+    mb = (alfa > 0.5).astype(np.uint8)
+    kont, _ = cv2.findContours(mb, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if kont:
+        mn_, mx_ = rgb.min(axis=2).astype(np.int16), rgb.max(axis=2).astype(np.int16)
+        pap = ((mn_ > 200) & (mx_ - mn_ < 40) & (mb > 0)).astype(np.uint8)
+        kraw = (mb - cv2.erode(mb, np.ones((3, 3), np.uint8))) > 0
+        _, lab = cv2.connectedComponents(pap)
+        ids = [i for i in np.unique(lab[kraw & (pap > 0)]) if i]
+        obw = cv2.arcLength(max(kont, key=cv2.contourArea), True)
+        grub = float(np.isin(lab, ids).sum()) / max(1.0, obw) / max(mb.shape) * 100
+    wyc = wyc.rotate(float(rng.uniform(-10, 10)), expand=True, resample=Image.BICUBIC)
     cien = Image.new("RGBA", (wyc.width + 60, wyc.height + 60), (0, 0, 0, 0))
+    cien.info["grub"] = grub
     a_ = wyc.getchannel("A").point(lambda v: int(v * 0.45))
     cien.paste(Image.new("RGBA", wyc.size, (0, 0, 0, 255)), (30, 36), a_)
     cien = cien.filter(ImageFilter.GaussianBlur(12))
@@ -1311,12 +1326,12 @@ def wycinek_gemini(png, ziarno=0):
     return cien
 
 
-def _miejsce_kolazu(wyc, rnd):
+def _miejsce_kolazu(wyc, rnd, unikaj=()):
     """Losowe miejsce u dołu kadru (lewa / środek / prawa) i wielkość 30–40% powierzchni ekranu, ale bez zasłaniania
     twarzy (nad DRUK_Y) i napisów (lewa kolumna DRUK_Y–DRUK_DOL): gdy przedmiot się nie mieści, jest tak duży,
     jak pozwala wolne miejsce. Zwraca (obraz, x, y, poz)."""
     from PIL import Image
-    poz = rnd.choice(["lewa", "srodek", "prawa"])
+    poz = rnd.choice([p for p in ["lewa", "srodek", "prawa"] if p not in unikaj] or ["lewa", "srodek", "prawa"])
     cel = rnd.uniform(0.30, 0.40) * OUT_W * OUT_H
     sk_cel = (cel / (wyc.width * wyc.height)) ** 0.5
     nizej = DRUK_DOL - 40                                   # pod napisami: cała szerokość
@@ -1343,7 +1358,8 @@ KOLAZE_DOD = {
     "name": "zapisz_kolaze",
     "description": "Propozycje wycinków z gazety do Shorta.",
     "input_schema": {"type": "object", "properties": {"kolaze": {"type": "array", "items": {"type": "object", "properties": {
-        "kotwica": {"type": "string"}, "prompt_en": {"type": "string"}}, "required": ["kotwica", "prompt_en"]}}},
+        "kotwica": {"type": "string"}, "prompt_en": {"type": "string"}, "wprost": {"type": "boolean"}},
+        "required": ["kotwica", "prompt_en", "wprost"]}}},
         "required": ["kolaze"]}}
 
 
@@ -1352,14 +1368,16 @@ def dobierz_kolaze(f, D, ile):
     try:
         zd = zdania(f["slowa"])
         linie = [f"{f['slowa'][z[0]]['s'] - f['start']:5.1f} s: " + " ".join(f["slowa"][i]["w"] for i in z) for z in zd]
-        prompt = (f"Short trwa {D:.0f} s. Zaproponuj {ile} rzeczy, które pokażemy jako zdjęcie wydarte z gazety w chwili, "
-                  f"gdy o nich mowa, rozłożone równo w całym Shorcie (nie w pierwszych 2 s ani ostatnich 4 s, co najmniej "
-                  f"5 s odstępu). TYLKO pojedynczy, konkretny przedmiot, zwierzę, jedzenie, postać albo znany obiekt, "
-                  f"rozpoznawalny od razu po kształcie (marka → jej najbardziej znany produkt); NIGDY sceny, krajobrazy, "
-                  f"tłum, abstrakcje. Gdy wprost nic nie pada, wybierz przedmiot-symbol tego, o czym mowa (np. czas → "
-                  f"stoper, pieniądze → monety, pomysł → żarówka). \"kotwica\": 1–4 kolejne słowa DOSŁOWNIE z tekstu, "
-                  f"\"prompt_en\": krótki angielski opis jednego obiektu. Odpowiedz narzędziem zapisz_kolaze.\n\n"
-                  + "\n".join(linie))
+        prompt = (f"Short trwa {D:.0f} s. Wypisz rzeczy, które pokażemy jako zdjęcie wydarte z gazety w chwili, gdy o "
+                  f"nich mowa.\n1) OBOWIĄZKOWO każdy konkretny przedmiot, markę, produkt, zwierzę, jedzenie albo znany "
+                  f"obiekt NAZWANY WPROST w tekście – każdy osobno, także gdy kilka pada w jednym zdaniu (np. „Ikea, "
+                  f"Coca-Cola” → sofa z Ikei i butelka Coca-Coli) – z \"wprost\": true; marka → jej najbardziej znany "
+                  f"produkt.\n2) Dodatkowo przedmioty-symbole (\"wprost\": false) tam, gdzie przez ok. 10 s nic nie pada "
+                  f"wprost (np. czas → stoper, pieniądze → monety, pomysł → żarówka), tak by średnio była jedna grafika "
+                  f"na 10 s (łącznie ok. {ile}).\nTYLKO pojedyncze, konkretne rzeczy rozpoznawalne po kształcie; NIGDY "
+                  f"sceny, krajobrazy, tłum, abstrakcje. \"kotwica\": 1–4 kolejne słowa DOSŁOWNIE z tekstu (to słowo, "
+                  f"które nazywa rzecz), \"prompt_en\": krótki angielski opis jednego obiektu. Odpowiedz narzędziem "
+                  f"zapisz_kolaze.\n\n" + "\n".join(linie))
         r = requests.post("https://api.anthropic.com/v1/messages", timeout=180, headers={
             "x-api-key": os.environ["CLAUDE_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"},
             data=json.dumps({"model": MODEL_CLAUDE, "max_tokens": 3000, "tools": [KOLAZE_DOD],
@@ -1382,7 +1400,7 @@ def kolaze_warstwy(f, D):
     wjeżdżają losowo z lewej, z prawej, od dołu albo opadają z góry; stają u dołu z lewej, na środku lub z prawej."""
     import random
     ile = max(1, int(round(D / 10)))  # średnio jedna grafika na 10 s
-    kand = []
+    kand = []  # (od, k)
 
     def dodaj(lista):
         for k in lista:
@@ -1390,41 +1408,75 @@ def kolaze_warstwy(f, D):
             if t is None or not (k.get("prompt_en") or "").strip():
                 print(f"[kolaż] pominięty (nie znaleziono cytatu): {k.get('kotwica')}", flush=True)
                 continue
-            od = max(t - f["start"] - 0.1, 1.5)
-            if od <= D - 3.5 and all(abs(od - c[0]) > 0.5 for c in kand):
-                kand.append((od, k))
+            od = max(t - f["start"] - 0.1, 1.0)
+            if od > D - 2.5:
+                continue
+            norm = lambda x: re.sub(r"\W+", " ", (x or "").lower()).strip()
+            podobny = [c for c in kand if abs(od - c[0]) < 0.6 and (norm(c[1].get("kotwica")) == norm(k.get("kotwica"))
+                       or norm(c[1].get("prompt_en")) == norm(k.get("prompt_en")))]
+            if podobny:  # ta sama rzecz w tej samej chwili – zostaw wersję „wprost”
+                if k.get("wprost") and not podobny[0][1].get("wprost"):
+                    kand[kand.index(podobny[0])] = (od, k)
+                continue
+            kand.append((od, k))
     dodaj(f.get("kolaze") or [])
-    if len(kand) < ile + 1:  # za mało propozycji – dobierz dla gotowego fragmentu
-        dodaj(dobierz_kolaze(f, D, ile + 2))
-        print(f"[kolaż] propozycji po dobraniu: {len(kand)} (potrzeba {ile})", flush=True)
+    dodaj(dobierz_kolaze(f, D, ile + 1))  # zawsze: wszystkie rzeczy nazwane wprost w ostatecznym fragmencie
     kand.sort(key=lambda x: x[0])
     rnd = random.Random(sum(map(ord, f.get("tytul", ""))))
-    strony = rnd.sample(["dol", "lewa", "prawa", "gora"], 4)
     styl = {"gemini": wycinek_gemini, "obrys": wydarta_obrys, "magazyn": wydarta}.get(KOLAZ_STYL, wycinanka)
-    gotowe, zuzyte = [], []  # (od, k, wycinek)
-    for n in range(ile):  # najbliższy kandydat do równych odstępów; gdy obraz się nie uda – następny w kolejce
+    WIDOKI = ["front view", "three-quarter view from the left", "three-quarter view from the right",
+              "seen slightly from above", "slightly tilted side view"]
+
+    def obraz(k, nr):
+        """Do 3 prób Gemini; bierze wycinek z cienkim rantem (≤1,8%), inaczej najcieńszy z prób (≤2,6%)."""
+        najl = None
+        for proba in range(3):
+            opis = k["prompt_en"].strip() + ", " + rnd.choice(WIDOKI)
+            png = obraz_gemini(opis if proba < 2 else "a simple iconic " + opis)
+            wyc = styl(png, nr * 7 + proba) if png else None
+            if wyc is None:
+                continue
+            g = wyc.info.get("grub", 0.0)
+            if g <= 1.8:
+                return wyc
+            print(f"[kolaż] za gruby margines ({g:.1f}%), ponawiam: {k['prompt_en']}", flush=True)
+            if najl is None or g < najl[0]:
+                najl = (g, wyc)
+        return najl[1] if najl and najl[0] <= 2.6 else None
+
+    # 1) obowiązkowo wszystko, co pada wprost (kolejne co najmniej 1 s po sobie – mogą na siebie nachodzić)
+    plan = []
+    for od, k in kand:
+        if k.get("wprost"):
+            if plan and od - plan[-1][0] < 1.0:
+                od = plan[-1][0] + 1.0
+            if od <= D - 2.5:
+                plan.append((od, k))
+    # 2) symbole w lukach, tak by średnio była jedna grafika na 10 s
+    for n in range(ile):
         cel = D * (n + 1) / (ile + 1)
-        wolne = sorted([c for c in kand if c not in zuzyte and all(abs(c[0] - g[0]) >= 4.5 for g in gotowe)],
+        if any(abs(p[0] - cel) < 4.0 for p in plan):
+            continue
+        wolne = sorted([c for c in kand if not c[1].get("wprost") and all(abs(c[0] - p[0]) >= 4.0 for p in plan)],
                        key=lambda c: abs(c[0] - cel))
-        for c in wolne[:3]:
-            zuzyte.append(c)
-            wyc = None
-            for prob in (c[1]["prompt_en"].strip(), "a simple iconic " + c[1]["prompt_en"].strip()):
-                png = obraz_gemini(prob)
-                wyc = styl(png, len(gotowe)) if png else None
-                if wyc is not None:
-                    break
-            if wyc is not None:
-                gotowe.append((c[0], c[1], wyc))
-                break
-            print(f"[kolaż] pominięty (brak dobrego obrazu): {c[1]['prompt_en']}", flush=True)
-    gotowe.sort(key=lambda x: x[0])
+        if wolne and abs(wolne[0][0] - cel) < 5.0:
+            plan.append(wolne[0])
+    plan.sort(key=lambda x: x[0])
+    gotowe = []
+    for od, k in plan:
+        wyc = obraz(k, len(gotowe))
+        if wyc is None:
+            print(f"[kolaż] pominięty (brak dobrego obrazu): {k['prompt_en']}", flush=True)
+            continue
+        gotowe.append((od, k, wyc))
+    strony = [rnd.choice(["dol", "lewa", "prawa", "gora"]) for _ in gotowe]
     out = []
     for nr, (od, k, wyc) in enumerate(gotowe):
         do = min(od + 3.6, D - 0.3)
-        strona = strony[nr % 4]
+        strona = strony[nr]
         if KOLAZ_STYL in ("gemini", "obrys"):
-            wyc, x, y, poz = _miejsce_kolazu(wyc, rnd)
+            zajete = {o["poz"] for o in out if o["do"] > od}  # nachodzące grafiki – w innym miejscu
+            wyc, x, y, poz = _miejsce_kolazu(wyc, rnd, zajete)
         else:
             poz = "srodek"
             x = {"dol": int((OUT_W - wyc.width) / 2 - 60), "lewa": -30}.get(strona, OUT_W - wyc.width + 30)
@@ -1432,6 +1484,7 @@ def kolaze_warstwy(f, D):
         anim = {"dol": "z_dolu", "gora": "z_gory"}.get(strona, "z_boku")
         lay = warstwa(wyc, x, y, od, do, anim)
         lay["strona"] = strona
+        lay["poz"] = poz
         lay["bez_wej"] = lay["bez_wyj"] = True
         out.append(lay)
         print(f"[kolaż] {od:.1f}–{do:.1f} s (wjazd {strona}, {poz}, {wyc.width}x{wyc.height}): {k['prompt_en']}", flush=True)
