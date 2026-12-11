@@ -392,6 +392,8 @@ def weryfikuj_granice(f, slowa, ust, dlugosc):
                   f"- całość trwała od 12 do {int(ust['dl_max']) + 8} s (najlepiej {ust['dl_min']}–{ust['dl_max']} s); "
                   f"dobry początek i koniec są ważniejsze niż długość;\n"
                   f"- temat pozostał ten sam co w zdaniach z gwiazdką.\n"
+                  + (f"UWAGI OSOBY AKCEPTUJĄCEJ (najważniejsze – jeśli dotyczą początku, końca lub długości, zastosuj je "
+                     f"dokładnie): {f['uwagi']}\n" if f.get("uwagi") else "") +
                   f"Odpowiedz wywołując narzędzie zapisz_granice.\n\nZDANIA:\n" + "\n".join(linie))
         r = requests.post("https://api.anthropic.com/v1/messages", timeout=300, headers={
             "x-api-key": os.environ["CLAUDE_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"},
@@ -1377,7 +1379,10 @@ def dobierz_kolaze(f, D, ile):
                   f"na 10 s (łącznie ok. {ile}).\nTYLKO pojedyncze, konkretne rzeczy rozpoznawalne po kształcie; NIGDY "
                   f"sceny, krajobrazy, tłum, abstrakcje. \"kotwica\": 1–4 kolejne słowa DOSŁOWNIE z tekstu (to słowo, "
                   f"które nazywa rzecz), \"prompt_en\": krótki angielski opis jednego obiektu. Odpowiedz narzędziem "
-                  f"zapisz_kolaze.\n\n" + "\n".join(linie))
+                  f"zapisz_kolaze.\n"
+                  + (f"\nUWAGI OSOBY AKCEPTUJĄCEJ (najważniejsze – jeśli dotyczą grafik, zastosuj je dokładnie: dodaj, "
+                     f"usuń albo zamień wskazane rzeczy; gdy każą zrezygnować z grafik, zwróć pustą listę): {f['uwagi']}\n"
+                     if f.get("uwagi") else "") + "\n" + "\n".join(linie))
         r = requests.post("https://api.anthropic.com/v1/messages", timeout=180, headers={
             "x-api-key": os.environ["CLAUDE_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"},
             data=json.dumps({"model": MODEL_CLAUDE, "max_tokens": 3000, "tools": [KOLAZE_DOD],
@@ -2516,11 +2521,17 @@ def main():
                     dopisek = (f"\n\nTo jest poprawka istniejącego Shorta (był {od:.1f}–{do:.1f} s). Zachowaj ten sam temat "
                                f"i początek w okolicy {od:.1f} s; popraw długość ({ust['dl_min']}–{ust['dl_max']} s) i zakończenie, "
                                f"tak by domykało wątek mocną puentą. Dodaj haczyk, okładkę, grafiki i zbliżenia. Zwróć dokładnie jeden fragment.")
+                    uwagi = str(p.get("uwagi") or "").strip()
+                    if uwagi:
+                        print(f"[uwagi] {p.get('id')}: {uwagi}", flush=True)
+                        dopisek += (f"\n\nUWAGI OSOBY AKCEPTUJĄCEJ do tego Shorta – NAJWAŻNIEJSZE, zastosuj je dokładnie "
+                                    f"(mają pierwszeństwo przed zasadami powyżej; czego nie dotyczą, zostaw jak było, a "
+                                    f"jeśli nie dotyczą granic fragmentu, zachowaj {od:.1f}–{do:.1f} s): {uwagi}")
                     prop = wybierz_fragmenty(okno, ust1, dopisek)[0]
                     d = dopasuj_do_slow(prop, slowa, int(ust["dl_min"]), int(ust["dl_max"]), dlugosc)
                     if not d:
                         raise RuntimeError(f"Nie udało się dopasować poprawki dla {p.get('id')}")
-                    f = {**prop, "start": d[0], "koniec": d[1], "slowa": d[2]}
+                    f = {**prop, "start": d[0], "koniec": d[1], "slowa": d[2], "uwagi": uwagi}
                     g = weryfikuj_granice(f, slowa, ust, dlugosc)
                     if g:
                         f.update(start=g[0], koniec=g[1], slowa=g[2])
@@ -2538,7 +2549,8 @@ def main():
                     os.remove(out)
                     wyniki.append({"id": p.get("id"), "plik_id": p["plik_id"], "od": round(f["start"], 2), "do": round(f["koniec"], 2),
                                    "tytul": f.get("tytul", ""), "opis": f.get("opis", ""), "hashtagi": f.get("hashtagi", ""),
-                                   "uzasadnienie": f.get("uzasadnienie", ""), "podglad_id": pod_id, "okladka_id": okl_id})
+                                   "uzasadnienie": f.get("uzasadnienie", ""), "podglad_id": pod_id, "okladka_id": okl_id,
+                                   "uwagi": uwagi})
                     break
                 except Exception as e:
                     traceback.print_exc()
